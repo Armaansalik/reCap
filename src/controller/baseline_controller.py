@@ -163,6 +163,8 @@ class BaselineController(app_manager.RyuApp):
 
     def _finish(self, event_id):
         state = self.recoveries.pop(event_id)
+        if os.path.exists(os.path.join(RESULTS_DIR, ".recording_off")):
+            return                  # experiment finished: ignore teardown
         elapsed_ms = (time.monotonic() - state["t0"]) * 1000.0
         cpu = self.process.cpu_percent(None)
         row = [RUN_ID, event_id, state["link"], state["affected"],
