@@ -12,7 +12,7 @@ for i in $(seq 1 "$RUNS"); do
     > "logs/$id.log" 2>&1 &
   ryu_pid=$!
   sleep 4
-  sudo -E python3 experiments/t1_single_failure.py --run-id "$id" 2>&1 | grep -v sch_htb
+  sudo python3 experiments/t1_single_failure.py --run-id "$id" 2>&1 | grep -v sch_htb
   kill "$ryu_pid" 2>/dev/null
   wait "$ryu_pid" 2>/dev/null
 done

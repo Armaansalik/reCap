@@ -1,1 +1,7 @@
 run_id,event_id,link,affected_flows,unreachable_flows,flow_mods,switches_touched,detect_to_barrier_ms,controller_cpu_pct
+t1-001,1,s1-s5,12,0,48,5,5.01,2.3
+t1-001,1,s1-s5,12,0,48,5,4.85,1.9
+t1-002,1,s1-s5,12,0,48,5,5.28,2.6
+t1-003,1,s1-s5,12,0,48,5,10.25,2.4
+t1-004,1,s1-s5,12,0,48,5,5.53,2.5
+t1-005,1,s1-s5,12,0,48,5,5.86,3.1
