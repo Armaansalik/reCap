@@ -15,7 +15,7 @@ When several links fail together, an SDN controller has many flow rules to rewri
 | Grouping + priority | 195 ms | 400 ms |
 
 Priority lowers P1 outage by 40% compared with grouping alone, and raises P3 outage by 31%.
-These results cover one failure scenario in an emulated network. See [the report](docs/report.md).
+With 1 and 2 failures, priority also slows P2. These results come from an emulated network. See [the report](docs/report.md).
 
 ![Comparison chart](results/comparison.svg)
 

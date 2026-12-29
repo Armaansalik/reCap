@@ -34,17 +34,35 @@ The literature search is not complete, so no claim of novelty is made.
 - P3 outage is 31% higher than with grouping, but 25% lower than the baseline.
 - Priority changes the order of updates, not their number.
 
+### Failure sweep
+
+| Failed links | Method | P1 (ms) | P2 (ms) | P3 (ms) |
+|---|---|---|---|---|
+| 1 | Baseline | 221 | 223 | not affected |
+| 1 | Grouping | 245 | 243 | not affected |
+| 1 | Grouping + priority | 195 | 337 | not affected |
+| 2 | Baseline | 432 | 434 | not affected |
+| 2 | Grouping | 301 | 301 | not affected |
+| 2 | Grouping + priority | 223 | 381 | not affected |
+| 5 | Baseline | 628 | 624 | 612 |
+| 5 | Grouping | 336 | 336 | 322 |
+| 5 | Grouping + priority | 190 | 324 | 387 |
+
+- Priority gave the lowest P1 outage at 1, 2 and 5 failures. The gain over grouping grew from 20% to 26% to 43%.
+- The cost falls on P2 as well as P3: with 1 and 2 failures, P2 was 39% and 27% slower than with grouping.
+- With 1 failure, grouping alone was slower for P1 than the baseline (245 against 221 ms), so waiting 50 ms does not pay off for a single failure.
+- Each cell is the mean of 5 runs.
+
 ## 6. Limitations
-- One failure set, one workload size and one topology.
+- One workload size, one topology and one fixed link set per failure count.
 - Emulation on a single laptop, not physical switches.
-- P2 outage is not measured.
 - The 50 ms window was chosen, not tuned.
 - Admission control against controller, table and link budgets is not implemented.
 - There is no protection against starvation of low-priority traffic.
 - Timing varied between test sessions, so methods should only be compared within one session.
 
 ## 7. Next work
-1. Test 1, 2 and 5 failures and several workload sizes.
-2. Measure P2.
+1. Test several workload sizes.
+2. React at once to a single failure and group only when more follow.
 3. Try other grouping windows.
 4. Add admission control and aging, then repeat the comparison.
