@@ -17,7 +17,7 @@ import time
 
 import psutil
 from ryu.base import app_manager
-from ryu.controller import ofp_event
+from ryu.controller import event, ofp_event
 from ryu.controller.handler import (CONFIG_DISPATCHER, DEAD_DISPATCHER,
                                     MAIN_DISPATCHER, set_ev_cls)
 from ryu.lib import hub
@@ -38,10 +38,12 @@ IPV4 = 0x0800
 UDP = 17
 RESULTS_DIR = os.environ.get("RECAP_RESULTS", "results")
 RUN_ID = os.environ.get("RECAP_RUN", time.strftime("%Y%m%d-%H%M%S"))
+# 0 = react to every link event (Baseline A); >0 = gather events first
+COALESCE_MS = int(os.environ.get("RECAP_COALESCE_MS", "0"))
 CSV_HEADER = ["run_id", "event_id", "link", "affected_flows",
               "unreachable_flows", "flow_mods", "switches_touched",
-              "detect_to_barrier_ms", "controller_cpu_pct",
-              "affected_p1", "affected_p2", "affected_p3"]
+              "detect_to_barrier_ms", "controller_cpu_ms",
+              "affected_p1", "affected_p2", "affected_p3", "coalesce_ms"]
 
 
 def link_cost(dpid_a, dpid_b):
@@ -61,6 +63,10 @@ class FlowRecord(object):
         self.link_keys = link_keys(hops)
 
 
+class EventFlush(event.EventBase):
+    """Coalescing window has ended."""
+
+
 class BaselineController(app_manager.RyuApp):
     OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
 
@@ -73,6 +79,7 @@ class BaselineController(app_manager.RyuApp):
         self.hosts = {}           # mac -> (dpid, port)
         self.flows = {}           # (src mac, dst mac) -> FlowRecord
         self.down_links = set()
+        self.waiting = []         # (link key, label, detected)
         self.barriers = {}        # (dpid, xid) -> event id
         self.recoveries = {}
         self.wl_pending = set()   # (dpid, xid) of workload barriers
@@ -81,7 +88,7 @@ class BaselineController(app_manager.RyuApp):
         self.process = psutil.Process(os.getpid())
         self.process.cpu_percent(None)
         os.makedirs(RESULTS_DIR, exist_ok=True)
-        self.csv_path = os.path.join(RESULTS_DIR, "recovery_events.csv")
+        self.csv_path = os.path.join(RESULTS_DIR, "recovery_events_v2.csv")
         if not os.path.exists(self.csv_path):
             with open(self.csv_path, "w", newline="") as handle:
                 csv.writer(handle).writerow(CSV_HEADER)
@@ -130,10 +137,28 @@ class BaselineController(app_manager.RyuApp):
             return
         self.down_links.add(key)
         self.fabric.remove_link(a, b)
-        affected = [r for r in self.flows.values() if key in r.link_keys]
-        self.logger.info("Link s%d-s%d down: %d flows affected",
-                         min(a, b), max(a, b), len(affected))
-        self._recover(affected, "s%d-s%d" % (min(a, b), max(a, b)), detected)
+        self.waiting.append((key, "s%d-s%d" % (min(a, b), max(a, b)),
+                             detected))
+        if not COALESCE_MS:
+            self._flush_waiting()
+        elif len(self.waiting) == 1:      # first failure opens the window
+            hub.spawn_after(COALESCE_MS / 1000.0, self.send_event,
+                            self.name, EventFlush())
+
+    @set_ev_cls(EventFlush)
+    def _on_flush(self, ev):
+        self._flush_waiting()
+
+    def _flush_waiting(self):
+        waiting, self.waiting = self.waiting, []
+        if not waiting:
+            return
+        keys = {w[0] for w in waiting}
+        label = "+".join(w[1] for w in waiting)
+        affected = [r for r in self.flows.values() if keys & r.link_keys]
+        self.logger.info("Link(s) %s down: %d flows affected",
+                         label, len(affected))
+        self._recover(affected, label, waiting[0][2])
 
     # ---- recovery (no admission control: everything at once) --------------
     def _recover(self, affected, label, detected):
@@ -141,9 +166,11 @@ class BaselineController(app_manager.RyuApp):
         self.next_event += 1
         state = {"event_id": event_id, "link": label, "t0": detected,
                  "affected": len(affected), "unreachable": 0,
-                 "mods_start": self.flowmod_count, "pending": set(),
+                 "pending": set(),
                  "touched": set(), "by_class": {1: 0, 2: 0, 3: 0}}
         self.recoveries[event_id] = state
+        mods_start = self.flowmod_count
+        cpu_start = sum(self.process.cpu_times()[:2])
         for rec in affected:
             if rec.prio_class in state["by_class"]:
                 state["by_class"][rec.prio_class] += 1
@@ -154,6 +181,9 @@ class BaselineController(app_manager.RyuApp):
             else:
                 self._program(rec.src, rec.dst, hops, state["touched"],
                               rec.port, rec.prio_class)
+        state["mods"] = self.flowmod_count - mods_start
+        state["cpu_ms"] = (sum(self.process.cpu_times()[:2])
+                           - cpu_start) * 1000.0
         for dpid in state["touched"]:
             dp = self.datapaths.get(dpid)
             if dp is None:
@@ -187,12 +217,11 @@ class BaselineController(app_manager.RyuApp):
         if os.path.exists(os.path.join(RESULTS_DIR, ".recording_off")):
             return                  # experiment finished: ignore teardown
         elapsed_ms = (time.monotonic() - state["t0"]) * 1000.0
-        cpu = self.process.cpu_percent(None)
         row = [RUN_ID, event_id, state["link"], state["affected"],
-               state["unreachable"], self.flowmod_count - state["mods_start"],
-               len(state["touched"]), "%.2f" % elapsed_ms, "%.1f" % cpu,
+               state["unreachable"], state["mods"],
+               len(state["touched"]), "%.2f" % elapsed_ms, "%.1f" % state["cpu_ms"],
                state["by_class"][1], state["by_class"][2],
-               state["by_class"][3]]
+               state["by_class"][3], COALESCE_MS]
         with open(self.csv_path, "a", newline="") as handle:
             csv.writer(handle).writerow(row)
         self.logger.info("Recovery event %d (%s) done in %.2f ms, %d flow-mods",
