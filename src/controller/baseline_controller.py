@@ -10,6 +10,7 @@ Run (from the project root, inside the Ryu virtualenv):
         src/controller/baseline_controller.py
 """
 import csv
+import json
 import os
 import sys
 import time
@@ -19,22 +20,28 @@ from ryu.base import app_manager
 from ryu.controller import ofp_event
 from ryu.controller.handler import (CONFIG_DISPATCHER, DEAD_DISPATCHER,
                                     MAIN_DISPATCHER, set_ev_cls)
+from ryu.lib import hub
 from ryu.lib.packet import ether_types, ethernet, packet
 from ryu.ofproto import ofproto_v1_3
 from ryu.topology import event as topo_event
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from routing import Fabric, link_keys  # noqa: E402
+from workload import groups as workload_groups  # noqa: E402
 
 app_manager.require_app("ryu.topology.switches", api_style=False)
 
 BACKUP_DPIDS = {6}          # s6 carries the 20 Mbit/s backup links
 FLOW_PRIORITY = 100
+GROUP_PRIORITY = 200
+IPV4 = 0x0800
+UDP = 17
 RESULTS_DIR = os.environ.get("RECAP_RESULTS", "results")
 RUN_ID = os.environ.get("RECAP_RUN", time.strftime("%Y%m%d-%H%M%S"))
 CSV_HEADER = ["run_id", "event_id", "link", "affected_flows",
               "unreachable_flows", "flow_mods", "switches_touched",
-              "detect_to_barrier_ms", "controller_cpu_pct"]
+              "detect_to_barrier_ms", "controller_cpu_pct",
+              "affected_p1", "affected_p2", "affected_p3"]
 
 
 def link_cost(dpid_a, dpid_b):
@@ -43,10 +50,14 @@ def link_cost(dpid_a, dpid_b):
 
 
 class FlowRecord(object):
-    def __init__(self, src, dst, hops):
+    def __init__(self, src, dst, hops, port=None, prio_class=0):
         self.src = src
         self.dst = dst
         self.hops = hops
+        self.port = port                  # UDP port for flow groups, else None
+        self.prio_class = prio_class      # 1 = P1 ... 3 = P3, 0 = none
+        self.key = (src, dst, port)
+        self.of_priority = FLOW_PRIORITY if port is None else GROUP_PRIORITY
         self.link_keys = link_keys(hops)
 
 
@@ -64,15 +75,17 @@ class BaselineController(app_manager.RyuApp):
         self.down_links = set()
         self.barriers = {}        # (dpid, xid) -> event id
         self.recoveries = {}
+        self.wl_pending = set()   # (dpid, xid) of workload barriers
         self.next_event = 1
         self.flowmod_count = 0
         self.process = psutil.Process(os.getpid())
         self.process.cpu_percent(None)
         os.makedirs(RESULTS_DIR, exist_ok=True)
-        self.csv_path = os.path.join(RESULTS_DIR, "baseline_events.csv")
+        self.csv_path = os.path.join(RESULTS_DIR, "recovery_events.csv")
         if not os.path.exists(self.csv_path):
             with open(self.csv_path, "w", newline="") as handle:
                 csv.writer(handle).writerow(CSV_HEADER)
+        hub.spawn(self._workload_watcher)
 
     # ---- switch lifecycle -------------------------------------------------
     @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
@@ -129,15 +142,18 @@ class BaselineController(app_manager.RyuApp):
         state = {"event_id": event_id, "link": label, "t0": detected,
                  "affected": len(affected), "unreachable": 0,
                  "mods_start": self.flowmod_count, "pending": set(),
-                 "touched": set()}
+                 "touched": set(), "by_class": {1: 0, 2: 0, 3: 0}}
         self.recoveries[event_id] = state
         for rec in affected:
+            if rec.prio_class in state["by_class"]:
+                state["by_class"][rec.prio_class] += 1
             hops = self.fabric.route(self.hosts[rec.src], self.hosts[rec.dst])
             if hops is None:
                 state["unreachable"] += 1
                 self._withdraw(rec, state["touched"])
             else:
-                self._program(rec.src, rec.dst, hops, state["touched"])
+                self._program(rec.src, rec.dst, hops, state["touched"],
+                              rec.port, rec.prio_class)
         for dpid in state["touched"]:
             dp = self.datapaths.get(dpid)
             if dp is None:
@@ -153,6 +169,11 @@ class BaselineController(app_manager.RyuApp):
     @set_ev_cls(ofp_event.EventOFPBarrierReply, MAIN_DISPATCHER)
     def _barrier_reply(self, ev):
         key = (ev.msg.datapath.id, ev.msg.xid)
+        if key in self.wl_pending:
+            self.wl_pending.discard(key)
+            if not self.wl_pending:
+                open(os.path.join(RESULTS_DIR, "workload.done"), "w").close()
+            return
         event_id = self.barriers.pop(key, None)
         if event_id is None:
             return
@@ -169,7 +190,9 @@ class BaselineController(app_manager.RyuApp):
         cpu = self.process.cpu_percent(None)
         row = [RUN_ID, event_id, state["link"], state["affected"],
                state["unreachable"], self.flowmod_count - state["mods_start"],
-               len(state["touched"]), "%.2f" % elapsed_ms, "%.1f" % cpu]
+               len(state["touched"]), "%.2f" % elapsed_ms, "%.1f" % cpu,
+               state["by_class"][1], state["by_class"][2],
+               state["by_class"][3]]
         with open(self.csv_path, "a", newline="") as handle:
             csv.writer(handle).writerow(row)
         self.logger.info("Recovery event %d (%s) done in %.2f ms, %d flow-mods",
@@ -190,16 +213,24 @@ class BaselineController(app_manager.RyuApp):
             instructions=instructions, **extra))
         self.flowmod_count += 1
 
-    def _program(self, src, dst, hops, touched):
+    @staticmethod
+    def _match(parser, src, dst, port):
+        if port is None:
+            return parser.OFPMatch(eth_src=src, eth_dst=dst)
+        return parser.OFPMatch(eth_type=IPV4, ip_proto=UDP, eth_src=src,
+                               eth_dst=dst, udp_dst=port)
+
+    def _program(self, src, dst, hops, touched, port=None, prio_class=0):
         """Install a path; remove rules left on switches no longer used."""
-        old = self.flows.get((src, dst))
+        key = (src, dst, port)
+        old = self.flows.get(key)
+        priority = FLOW_PRIORITY if port is None else GROUP_PRIORITY
         for hop in hops:
             dp = self.datapaths[hop.dpid]
             parser = dp.ofproto_parser
-            match = parser.OFPMatch(eth_src=src, eth_dst=dst)
             actions = [parser.OFPActionOutput(hop.out_port)]
-            self._flow_mod(dp, dp.ofproto.OFPFC_ADD, FLOW_PRIORITY,
-                           match, actions)
+            self._flow_mod(dp, dp.ofproto.OFPFC_ADD, priority,
+                           self._match(parser, src, dst, port), actions)
             touched.add(hop.dpid)
         if old:
             keep = {h.dpid for h in hops}
@@ -207,22 +238,58 @@ class BaselineController(app_manager.RyuApp):
                 if hop.dpid not in keep:
                     self._delete(old, hop.dpid)
                     touched.add(hop.dpid)
-        self.flows[(src, dst)] = FlowRecord(src, dst, hops)
+        self.flows[key] = FlowRecord(src, dst, hops, port, prio_class)
 
     def _withdraw(self, rec, touched):
         for hop in rec.hops:
             self._delete(rec, hop.dpid)
             touched.add(hop.dpid)
-        self.flows.pop((rec.src, rec.dst), None)
+        self.flows.pop(rec.key, None)
 
     def _delete(self, rec, dpid):
         dp = self.datapaths.get(dpid)
         if dp is None:
             return
         parser = dp.ofproto_parser
-        match = parser.OFPMatch(eth_src=rec.src, eth_dst=rec.dst)
-        self._flow_mod(dp, dp.ofproto.OFPFC_DELETE_STRICT, FLOW_PRIORITY,
-                       match)
+        self._flow_mod(dp, dp.ofproto.OFPFC_DELETE_STRICT, rec.of_priority,
+                       self._match(parser, rec.src, rec.dst, rec.port))
+
+    # ---- synthetic workload (flow groups) ---------------------------------
+    def _workload_watcher(self):
+        """Experiment scripts ask for a workload by dropping a JSON file."""
+        request = os.path.join(RESULTS_DIR, "workload.request")
+        while True:
+            hub.sleep(0.5)
+            if not os.path.exists(request):
+                continue
+            try:
+                with open(request) as handle:
+                    per_service = int(json.load(handle)["per_service"])
+                os.remove(request)
+                self._install_workload(per_service)
+            except Exception as exc:          # keep the watcher alive
+                self.logger.error("workload request failed: %s", exc)
+
+    def _install_workload(self, per_service):
+        touched = set()
+        count = 0
+        for g in workload_groups(per_service):
+            if g.src not in self.hosts or g.dst not in self.hosts:
+                self.logger.error("hosts not learned yet: run pingAll first")
+                return
+            hops = self.fabric.route(self.hosts[g.src], self.hosts[g.dst])
+            if hops:
+                self._program(g.src, g.dst, hops, touched, g.port, g.priority)
+                count += 1
+        for dpid in touched:
+            dp = self.datapaths[dpid]
+            req = dp.ofproto_parser.OFPBarrierRequest(dp)
+            dp.send_msg(req)
+            self.wl_pending.add((dpid, req.xid))
+        if not self.wl_pending:
+            open(os.path.join(RESULTS_DIR, "workload.done"), "w").close()
+        self.logger.info("Installed %d flow groups (%d per service)",
+                         count, per_service)
 
     # ---- reactive flow setup ----------------------------------------------
     @set_ev_cls(ofp_event.EventOFPPacketIn, MAIN_DISPATCHER)

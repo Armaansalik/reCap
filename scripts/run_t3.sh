@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Usage: scripts/run_t3.sh FAILURES GROUPS_PER_SERVICE [RUNS]
+#   e.g. scripts/run_t3.sh 5 200 3
+set -u
+cd "$(dirname "$0")/.."
+F=${1:?failures: 1, 2 or 5}
+G=${2:?groups per service}
+RUNS=${3:-3}
+mkdir -p logs
+for i in $(seq 1 "$RUNS"); do
+  id="t3-f${F}-g${G}-${i}"
+  sudo mn -c >/dev/null 2>&1
+  RECAP_RUN=$id "$HOME/recap-env/bin/ryu-manager" --observe-links \
+    --ofp-listen-host 127.0.0.1 src/controller/baseline_controller.py \
+    > "logs/$id.log" 2>&1 &
+  ryu_pid=$!
+  sleep 4
+  sudo python3 experiments/t3_burst.py --run-id "$id" --failures "$F" --groups "$G" 2>&1 | grep -v sch_htb
+  kill "$ryu_pid" 2>/dev/null
+  wait "$ryu_pid" 2>/dev/null
+done
+sudo mn -c >/dev/null 2>&1
+echo "done: results/t3_burst.csv and results/recovery_events.csv"

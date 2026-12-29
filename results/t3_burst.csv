@@ -1,0 +1,8 @@
+run_id,policy,failures,groups_per_service,flow_groups,sent,received,lost,p1_outage_ms
+t3-f1-g50-1,baseline_a,1,50,150,800,794,6,61.4
+t3-f5-g200-1,baseline_a,5,200,600,800,755,45,455.8
+t3-f5-g200-2,baseline_a,5,200,600,800,745,55,556.2
+t3-f5-g200-3,baseline_a,5,200,600,800,737,63,636.0
+t3-f1-g200-1,baseline_a,1,200,600,800,774,26,261.3
+t3-f1-g200-2,baseline_a,1,200,600,800,776,24,240.6
+t3-f1-g200-3,baseline_a,1,200,600,800,782,18,180.6

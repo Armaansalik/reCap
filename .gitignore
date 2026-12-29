@@ -5,3 +5,6 @@ logs/
 *.pcap
 recap-env/
 papers/
+results/.recording_off
+results/workload.*
+logs/
