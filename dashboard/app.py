@@ -72,56 +72,103 @@ def run_test(key):
 
 PAGE = """<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ReCap recovery dashboard</title>
+<title>ReCap recovery console</title>
 <style>
-:root{--bg:#f5f7fa;--card:#fff;--ink:#14213d;--p1:#c0392b;--p3:#7f8c8d;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#0b132b;--card:#1c2541;--ink:#eef2f8;--p1:#ff6b6b;--p3:#9aa5b1;color-scheme:dark}}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
-main{max-width:900px;margin:auto;padding:24px}
-section{background:var(--card);border-radius:10px;padding:16px;margin:14px 0}
-.row{display:grid;grid-template-columns:40px 1fr 190px;gap:10px;align-items:center;margin:6px 0}
-.bar{height:18px;border-radius:4px}
-button{font:inherit;padding:10px 16px;margin:0 8px 8px 0;cursor:pointer}
-pre{white-space:pre-wrap}
+:root{--bg:#eef2f4;--card:#fff;--ink:#0f1f2b;--mute:#566b78;--line:#c8d4da;--p1:#d9480f;--p3:#5f6b8a;--ok:#08796b;--bad:#c92a2a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#081219;--card:#0f1e29;--ink:#e6f0f4;--mute:#8fa8b6;--line:#24404f;--p1:#ff8a4c;--p3:#a5b1d6;--ok:#3dd6bd;--bad:#ff6b6b;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Ubuntu,system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:24px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px}
+header{grid-column:1/-1}h1{margin:0;font-size:30px;letter-spacing:-.02em}h2{margin:0 0 10px;font-size:17px}
+p{margin:4px 0;color:var(--mute)}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+svg{width:100%;height:auto}.link{stroke:var(--line);stroke-width:3;transition:stroke .4s,opacity .4s}
+.link.down{stroke:var(--bad);stroke-dasharray:6 8;opacity:.6}
+.node{fill:var(--card);stroke:var(--ink);stroke-width:2}.host{stroke:var(--mute)}
+text{fill:var(--ink);font-size:13px;text-anchor:middle}.sub{fill:var(--mute);font-size:11px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer;transition:transform .15s,border-color .15s}
+button:hover{transform:translateY(-1px);border-color:var(--ok)}button:focus-visible{outline:3px solid var(--ok)}
+button[aria-pressed=true],button.primary{background:var(--ok);border-color:var(--ok);color:var(--bg)}
+button:disabled{opacity:.45;cursor:wait;transform:none}
+.meter{display:grid;grid-template-columns:30px 1fr 68px;gap:8px;align-items:center;margin:8px 0;font-variant-numeric:tabular-nums}
+.track{height:12px;background:var(--bg);border-radius:6px;overflow:hidden}.fill{height:100%;width:0;border-radius:6px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}
+tr.sel{background:var(--bg);font-weight:700}
+.side{display:grid;gap:16px;align-content:start}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
 </style>
-<main><h1>ReCap: recover what matters first</h1>
-<p>5 links fail, 600 flow groups. Outage in milliseconds, lower is better. Mininet test.</p>
-<div id="saved"></div>
-<section><h2>Live failure test</h2><div id="buttons"></div>
-<p id="status">Choose a method. One run takes about a minute.</p><pre id="log"></pre></section></main>
+<main>
+<header><h1>ReCap: recover what matters first</h1><p>Five links fail at once across 600 flow groups. Lower outage is better. Measured in Mininet.</p></header>
+<section><h2>Network topology</h2>
+<svg id="net" viewBox="0 0 640 400" role="img" aria-label="Six switches and six hosts with primary and backup hubs"></svg>
+<p id="caption" aria-live="polite">All links up. Orange dots are P1, blue-grey dots are P3.</p>
+<button class="primary" id="play">Replay failure</button>
+<p>Replay is an illustration, slowed 10 times, timed from the saved averages.</p></section>
+<div class="side">
+<section><h2>Recovery method</h2><div class="tabs" id="tabs"></div>
+<div class="meter"><b>P1</b><div class="track"><div class="fill" id="f1" style="background:var(--p1)"></div></div><span id="v1">-</span></div>
+<div class="meter"><b>P3</b><div class="track"><div class="fill" id="f3" style="background:var(--p3)"></div></div><span id="v3">-</span></div></section>
+<section><h2>Saved results, mean outage</h2><table><thead><tr><th>Method</th><th>P1</th><th>P3</th><th>Runs</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section><h2>Live failure test</h2><div class="tabs" id="live"></div><p id="status" aria-live="polite">One real run takes about a minute.</p><pre id="log" style="white-space:pre-wrap"></pre></section>
+</div></main>
 <script>
-const $=id=>document.getElementById(id);
-function el(tag,text,parent){const e=document.createElement(tag);e.textContent=text;parent.appendChild(e);return e}
+const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
+const N={h1:[50,70],h2:[50,170],h3:[50,320],h4:[590,70],h5:[590,170],h6:[590,320],s1:[160,110],s2:[160,300],s3:[480,110],s4:[480,300],s5:[320,150],s6:[320,300]};
+const L='h1-s1 h2-s1 h3-s2 h4-s3 h5-s3 h6-s4 s1-s2 s3-s4 s1-s5 s2-s5 s3-s5 s4-s5 s1-s6 s2-s6 s3-s6 s4-s6 s5-s6'.split(' ');
+const DOWN=['s1-s5','s3-s5','s2-s5','s4-s5','s1-s2'];
+const PATHS={p1:[['h1','s1','s5','s3','h4'],['h1','s1','s6','s3','h4']],p3:[['h3','s2','s5','s4','h6'],['h3','s2','s6','s4','h6']]};
+function svg(tag,a,parent){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);parent.appendChild(e);return e}
+const net=$('net'),lines={};
+for(const l of L){const[a,b]=l.split('-');lines[l]=svg('line',{x1:N[a][0],y1:N[a][1],x2:N[b][0],y2:N[b][1],class:'link'},net)}
+for(const k in N){const[x,y]=N[k],host=k[0]=='h';
+ svg(host?'circle':'rect',host?{cx:x,cy:y,r:18,class:'node host'}:{x:x-24,y:y-18,width:48,height:36,rx:8,class:'node'},net);
+ svg('text',{x,y:y+5},net).textContent=k}
+for(const[x,y,t]of[[320,122,'primary hub'],[320,340,'backup hub'],[80,28,'Private cloud'],[560,28,'Public cloud']])svg('text',{x,y,class:'sub'},net).textContent=t;
+const dots=['p1','p3'].flatMap(c=>[0,1,2].map(i=>({c,i,e:svg('circle',{r:6,fill:'var(--'+c+')'},net)})));
+let data=[],sel='prio',failedAt=null,restore={p1:0,p3:0},liveValues=null;
+function point(path,t){const n=path.length-1,s=Math.min(n-1,Math.floor(t*n)),f=t*n-s,a=N[path[s]],b=N[path[s+1]];return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]}
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function frame(now){
+ const since=failedAt===null?null:now-failedAt;
+ for(const d of dots){
+  const back=since!==null&&since>=restore[d.c],lost=since!==null&&!back;
+  const[x,y]=point(PATHS[d.c][back?1:0],((still?0:now/2600)+d.i/3)%1);
+  d.e.setAttribute('cx',x);d.e.setAttribute('cy',y+(d.c=='p1'?-4:4));d.e.style.opacity=lost?0:1}
+ if(since!==null){
+  for(const c of ['p1','p3']){const n=c[1],t=Math.min(since,restore[c]);$('f'+n).style.width=t/top()*100+'%';$('v'+n).textContent=Math.round(t/10)+' ms'}
+  const a=since>=restore.p1,b=since>=restore.p3;
+  $('caption').textContent=a&&b?'Recovered through the backup hub. The five links stay broken.':a?'P1 is back. P3 is still waiting.':b?'P3 is back. P1 is still waiting.':'Five links down. Traffic is interrupted.'}
+ requestAnimationFrame(frame)}
+const top=()=>10*Math.max(1,...data.flatMap(m=>[m.p1,m.p3]).filter(Boolean).map(s=>s.mean));
+function replay(values){
+ const m=data.find(m=>m.key==sel),v=values||(m&&m.p1&&m.p3&&{p1:m.p1.mean,p3:m.p3.mean});
+ if(!v){$('caption').textContent='No saved data for this method.';return}
+ restore={p1:v.p1*10,p3:v.p3*10};DOWN.forEach(l=>lines[l].classList.add('down'));failedAt=performance.now()}
+function choose(key){sel=key;document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==key));
+ [...$('rows').children].forEach(r=>r.className=r.dataset.k==key?'sel':'');replay()}
+function button(label,parent,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;parent.appendChild(b);return b}
 async function load(){
- const data=await (await fetch('/api/summary')).json();
- const top=Math.max(1,...data.flatMap(m=>[m.p1,m.p3]).filter(Boolean).map(s=>s.mean));
- $('saved').textContent='';
+ data=await(await fetch('/api/summary')).json();
  for(const m of data){
-  const card=el('section','',$('saved'));el('h2',m.label,card);
-  for(const c of ['p1','p3']){
-   const s=m[c],row=el('div','',card);row.className='row';el('b',c.toUpperCase(),row);
-   const bar=el('div','',el('div','',row));bar.className='bar';
-   bar.style.background='var(--'+c+')';bar.style.width=(s?s.mean/top*100:0)+'%';
-   el('span',s?`${s.mean.toFixed(0)} ms (${s.min.toFixed(0)}-${s.max.toFixed(0)}, ${s.runs} runs)`:'no data',row);
-  }
-  const b=el('button','Run '+m.label,$('buttons').querySelector('[data-k="'+m.key+'"]')?document.createElement('div'):$('buttons'));
-  b.dataset.k=m.key;b.onclick=()=>start(m.key);
- }
-}
+  button(m.label,$('tabs'),()=>choose(m.key)).dataset.k=m.key;
+  button('Run '+m.label,$('live'),()=>start(m.key));
+  const r=$('rows').insertRow();r.dataset.k=m.key;
+  for(const t of[m.label,m.p1?m.p1.mean.toFixed(0)+' ms':'-',m.p3?m.p3.mean.toFixed(0)+' ms':'-',m.p1?m.p1.runs:0])r.insertCell().textContent=t}
+ $('play').onclick=()=>replay();requestAnimationFrame(frame);choose(sel);poll()}
+const lock=on=>document.querySelectorAll('#live button').forEach(b=>b.disabled=on);
 async function start(key){
- const r=await fetch('/api/run/'+key,{method:'POST',headers:{'X-ReCap':'1'}});
- if(!r.ok){$('status').textContent=(await r.json()).error;return}
- poll();
-}
+ lock(true);
+ try{const r=await fetch('/api/run/'+key,{method:'POST',headers:{'X-ReCap':'1'}});
+  if(!r.ok){$('status').textContent=(await r.json()).error;lock(false);return}
+  liveValues=key;choose(key);poll()}
+ catch(e){$('status').textContent='Dashboard server is not responding.';lock(false)}}
 async function poll(){
- const s=await (await fetch('/api/status')).json();
- document.querySelectorAll('button').forEach(b=>b.disabled=s.running);
- $('log').textContent=s.error||'';
- if(s.running){$('status').textContent='Running '+s.method+': breaking 5 links...';setTimeout(poll,2000)}
- else if(s.result)$('status').textContent=`Live ${s.method}: P1 ${s.result.p1.toFixed(0)} ms, P3 ${s.result.p3.toFixed(0)} ms (single run)`;
- else if(s.error)$('status').textContent='Live run failed. Saved results above are still valid.';
-}
-load().then(poll);
+ const s=await(await fetch('/api/status')).json();lock(s.running);$('log').textContent=s.error||'';
+ if(s.running){$('status').textContent='Running '+s.method+' in Mininet...';setTimeout(poll,2000)}
+ else if(s.result){$('status').textContent=`Live ${s.method}: P1 ${s.result.p1.toFixed(0)} ms, P3 ${s.result.p3.toFixed(0)} ms (single run)`;
+  if(liveValues){replay(s.result);liveValues=null}}
+ else if(s.error)$('status').textContent='Live run failed. Saved results are still valid.'}
+load();
 </script></html>"""
 
 

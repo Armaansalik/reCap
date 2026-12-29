@@ -12,6 +12,7 @@ Run (from the project root, inside the Ryu virtualenv):
 import csv
 import json
 import os
+import sqlite3
 import sys
 import time
 
@@ -27,6 +28,9 @@ from ryu.topology import event as topo_event
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from routing import Fabric, link_keys  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "scheduler"))
+from rbps import next_batch  # noqa: E402
 from workload import groups as workload_groups  # noqa: E402
 
 app_manager.require_app("ryu.topology.switches", api_style=False)
@@ -42,6 +46,8 @@ RUN_ID = os.environ.get("RECAP_RUN", time.strftime("%Y%m%d-%H%M%S"))
 COALESCE_MS = int(os.environ.get("RECAP_COALESCE_MS", "0"))
 # "fifo" = table order; "priority" = P1, then P2, P3, then the rest
 ORDER = os.environ.get("RECAP_ORDER", "fifo")
+SCHED = os.environ.get("RECAP_SCHED", "off")   # off, fifo, fixed, rbps
+BATCH = int(os.environ.get("RECAP_BATCH", "100"))   # flows per batch
 CSV_HEADER = ["run_id", "event_id", "link", "affected_flows",
               "unreachable_flows", "flow_mods", "switches_touched",
               "detect_to_barrier_ms", "controller_cpu_ms",
@@ -95,6 +101,8 @@ class BaselineController(app_manager.RyuApp):
             with open(self.csv_path, "w", newline="") as handle:
                 csv.writer(handle).writerow(CSV_HEADER)
         hub.spawn(self._workload_watcher)
+        self.db = None
+        hub.spawn(self._monitor)
 
     # ---- switch lifecycle -------------------------------------------------
     @set_ev_cls(ofp_event.EventOFPSwitchFeatures, CONFIG_DISPATCHER)
@@ -164,31 +172,44 @@ class BaselineController(app_manager.RyuApp):
                          label, len(affected))
         self._recover(affected, label, waiting[0][2])
 
-    # ---- recovery (no admission control: everything at once) --------------
+    # ---- recovery ----------------------------------------------------------
     def _recover(self, affected, label, detected):
         event_id = self.next_event
         self.next_event += 1
         state = {"event_id": event_id, "link": label, "t0": detected,
-                 "affected": len(affected), "unreachable": 0,
-                 "pending": set(),
+                 "affected": len(affected), "unreachable": 0, "mods": 0,
+                 "cpu_ms": 0.0, "queue": list(affected), "pending": set(),
                  "touched": set(), "by_class": {1: 0, 2: 0, 3: 0}}
-        self.recoveries[event_id] = state
-        mods_start = self.flowmod_count
-        cpu_start = sum(self.process.cpu_times()[:2])
         for rec in affected:
             if rec.prio_class in state["by_class"]:
                 state["by_class"][rec.prio_class] += 1
+        self.recoveries[event_id] = state
+        self._dispatch(event_id)
+
+    def _dispatch(self, event_id):
+        """Program one batch (or everything if the scheduler is off)."""
+        state = self.recoveries[event_id]
+        if SCHED == "off":
+            batch, state["queue"] = state["queue"], []
+        else:
+            batch = next_batch(state["queue"], SCHED, BATCH)
+        mods_start = self.flowmod_count
+        cpu_start = sum(self.process.cpu_times()[:2])
+        touched = set()
+        for rec in batch:
             hops = self.fabric.route(self.hosts[rec.src], self.hosts[rec.dst])
+            current = self.flows.get(rec.key, rec)
             if hops is None:
                 state["unreachable"] += 1
-                self._withdraw(rec, state["touched"])
+                self._withdraw(current, touched)
             else:
-                self._program(rec.src, rec.dst, hops, state["touched"],
+                self._program(rec.src, rec.dst, hops, touched,
                               rec.port, rec.prio_class)
-        state["mods"] = self.flowmod_count - mods_start
-        state["cpu_ms"] = (sum(self.process.cpu_times()[:2])
-                           - cpu_start) * 1000.0
-        for dpid in state["touched"]:
+        state["mods"] += self.flowmod_count - mods_start
+        state["cpu_ms"] += (sum(self.process.cpu_times()[:2]) - cpu_start) * 1000.0
+        state["touched"] |= touched
+        # admission: the next batch waits until these switches confirm
+        for dpid in touched:
             dp = self.datapaths.get(dpid)
             if dp is None:
                 continue
@@ -198,6 +219,12 @@ class BaselineController(app_manager.RyuApp):
             self.barriers[key] = event_id
             state["pending"].add(key)
         if not state["pending"]:
+            self._next(event_id)
+
+    def _next(self, event_id):
+        if self.recoveries[event_id]["queue"]:
+            self._dispatch(event_id)
+        else:
             self._finish(event_id)
 
     @set_ev_cls(ofp_event.EventOFPBarrierReply, MAIN_DISPATCHER)
@@ -214,7 +241,37 @@ class BaselineController(app_manager.RyuApp):
         state = self.recoveries[event_id]
         state["pending"].discard(key)
         if not state["pending"]:
-            self._finish(event_id)
+            self._next(event_id)
+
+    # ---- monitoring (SQLite) -----------------------------------------------
+    def _monitor(self):
+        db = sqlite3.connect(os.path.join(RESULTS_DIR, "metrics.db"))
+        db.execute("CREATE TABLE IF NOT EXISTS controller (run_id, t, cpu_pct,"
+                   " rss_mb, queued, flows)")
+        db.execute("CREATE TABLE IF NOT EXISTS ports (run_id, t, dpid, port,"
+                   " tx_bytes, tx_dropped)")
+        self.db = db
+        while True:
+            queued = sum(len(s["queue"]) for s in self.recoveries.values())
+            db.execute("INSERT INTO controller VALUES (?,?,?,?,?,?)",
+                       (RUN_ID, time.time(), self.process.cpu_percent(None),
+                        self.process.memory_info().rss / 1e6, queued,
+                        len(self.flows)))
+            db.commit()
+            for dp in list(self.datapaths.values()):
+                dp.send_msg(dp.ofproto_parser.OFPPortStatsRequest(
+                    dp, 0, dp.ofproto.OFPP_ANY))
+            hub.sleep(0.5)
+
+    @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
+    def _port_stats(self, ev):
+        if self.db is None:
+            return
+        now, dpid = time.time(), ev.msg.datapath.id
+        self.db.executemany(
+            "INSERT INTO ports VALUES (?,?,?,?,?,?)",
+            [(RUN_ID, now, dpid, p.port_no, p.tx_bytes, p.tx_dropped)
+             for p in ev.msg.body])
 
     def _finish(self, event_id):
         state = self.recoveries.pop(event_id)
@@ -225,7 +282,7 @@ class BaselineController(app_manager.RyuApp):
                state["unreachable"], state["mods"],
                len(state["touched"]), "%.2f" % elapsed_ms, "%.1f" % state["cpu_ms"],
                state["by_class"][1], state["by_class"][2],
-               state["by_class"][3], COALESCE_MS, ORDER]
+               state["by_class"][3], COALESCE_MS, ORDER if SCHED == "off" else "sched_" + SCHED]
         with open(self.csv_path, "a", newline="") as handle:
             csv.writer(handle).writerow(row)
         self.logger.info("Recovery event %d (%s) done in %.2f ms, %d flow-mods",

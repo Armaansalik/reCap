@@ -8,3 +8,4 @@ papers/
 results/.recording_off
 results/workload.*
 logs/
+results/metrics.db
