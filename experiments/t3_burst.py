@@ -29,7 +29,7 @@ FAILURE_SETS = {
     5: [("s1", "s5"), ("s3", "s5"), ("s2", "s5"), ("s4", "s5"), ("s1", "s2")],
 }
 HEADER = ["run_id", "policy", "failures", "groups_per_service", "flow_groups",
-          "sent", "received", "lost", "p1_outage_ms", "p3_outage_ms"]
+          "sent", "received", "lost", "p1_outage_ms", "p3_outage_ms", "p2_outage_ms"]
 
 
 def wait_for(path, timeout):
@@ -91,7 +91,14 @@ def main():
         out3 = "/tmp/%s_recv_p3.txt" % args.run_id
         h6.cmd("%s %s recv --port %d --duration %.1f --out %s &"
                % (sys.executable, probe, port, run_s + 6, out3))
+        h2, h5 = net.get("h2"), net.get("h5")
+        out2 = "/tmp/%s_recv_p2.txt" % args.run_id
+        h5.cmd("%s %s recv --port %d --duration %.1f --out %s &"
+               % (sys.executable, probe, port, run_s + 6, out2))
         time.sleep(1.0)
+        h2.cmd("%s %s send --dst %s --port %d --interval %s --count %d &"
+               % (sys.executable, probe, h5.IP(), port, args.interval,
+                  args.count))
         h3.cmd("%s %s send --dst %s --port %d --interval %s --count %d &"
                % (sys.executable, probe, h6.IP(), port, args.interval,
                   args.count))
@@ -105,6 +112,8 @@ def main():
         time.sleep(run_s - args.fail_after + 7)
         with open(out) as handle:
             result = analyze(handle.read(), args.interval, args.count)
+        with open(out2) as handle:
+            p2 = analyze(handle.read(), args.interval, args.count)
         with open(out3) as handle:
             p3 = analyze(handle.read(), args.interval, args.count)
     finally:
@@ -115,9 +124,14 @@ def main():
 
     row = [args.run_id, args.policy, args.failures, args.groups,
            3 * args.groups, result["sent"], result["received"],
-           result["lost"], result["outage_ms"], p3["outage_ms"]]
+           result["lost"], result["outage_ms"], p3["outage_ms"], p2["outage_ms"]]
     path = os.path.join(args.results, "t3_burst.csv")
     new = not os.path.exists(path)
+    columns = HEADER
+    if not new:
+        with open(path) as handle:
+            columns = next(csv.reader(handle))
+        row = row[:len(columns)]
     with open(path, "a", newline="") as handle:
         writer = csv.writer(handle)
         if new:
