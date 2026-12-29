@@ -40,10 +40,12 @@ RESULTS_DIR = os.environ.get("RECAP_RESULTS", "results")
 RUN_ID = os.environ.get("RECAP_RUN", time.strftime("%Y%m%d-%H%M%S"))
 # 0 = react to every link event (Baseline A); >0 = gather events first
 COALESCE_MS = int(os.environ.get("RECAP_COALESCE_MS", "0"))
+# "fifo" = table order; "priority" = P1, then P2, P3, then the rest
+ORDER = os.environ.get("RECAP_ORDER", "fifo")
 CSV_HEADER = ["run_id", "event_id", "link", "affected_flows",
               "unreachable_flows", "flow_mods", "switches_touched",
               "detect_to_barrier_ms", "controller_cpu_ms",
-              "affected_p1", "affected_p2", "affected_p3", "coalesce_ms"]
+              "affected_p1", "affected_p2", "affected_p3", "coalesce_ms", "order"]
 
 
 def link_cost(dpid_a, dpid_b):
@@ -88,7 +90,7 @@ class BaselineController(app_manager.RyuApp):
         self.process = psutil.Process(os.getpid())
         self.process.cpu_percent(None)
         os.makedirs(RESULTS_DIR, exist_ok=True)
-        self.csv_path = os.path.join(RESULTS_DIR, "recovery_events_v2.csv")
+        self.csv_path = os.path.join(RESULTS_DIR, "recovery_events_v3.csv")
         if not os.path.exists(self.csv_path):
             with open(self.csv_path, "w", newline="") as handle:
                 csv.writer(handle).writerow(CSV_HEADER)
@@ -156,6 +158,8 @@ class BaselineController(app_manager.RyuApp):
         keys = {w[0] for w in waiting}
         label = "+".join(w[1] for w in waiting)
         affected = [r for r in self.flows.values() if keys & r.link_keys]
+        if ORDER == "priority":          # stable sort, 0 = unclassed
+            affected.sort(key=lambda r: r.prio_class or 4)
         self.logger.info("Link(s) %s down: %d flows affected",
                          label, len(affected))
         self._recover(affected, label, waiting[0][2])
@@ -221,7 +225,7 @@ class BaselineController(app_manager.RyuApp):
                state["unreachable"], state["mods"],
                len(state["touched"]), "%.2f" % elapsed_ms, "%.1f" % state["cpu_ms"],
                state["by_class"][1], state["by_class"][2],
-               state["by_class"][3], COALESCE_MS]
+               state["by_class"][3], COALESCE_MS, ORDER]
         with open(self.csv_path, "a", newline="") as handle:
             csv.writer(handle).writerow(row)
         self.logger.info("Recovery event %d (%s) done in %.2f ms, %d flow-mods",

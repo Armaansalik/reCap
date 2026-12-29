@@ -8,12 +8,14 @@ G=${2:?groups per service}
 RUNS=${3:-3}
 mkdir -p logs
 C=${RECAP_COALESCE_MS:-0}
+O=${RECAP_ORDER:-fifo}
 POLICY=baseline_a
 [ "$C" -gt 0 ] && POLICY="coalesce_${C}ms"
+[ "$O" = priority ] && POLICY="priority_${C}ms"
 for i in $(seq 1 "$RUNS"); do
-  id="t3-f${F}-g${G}-c${C}-${i}"
+  id="t3-f${F}-g${G}-c${C}-${O}-${i}"
   sudo mn -c >/dev/null 2>&1
-  RECAP_COALESCE_MS=$C RECAP_RUN=$id "$HOME/recap-env/bin/ryu-manager" --observe-links \
+  RECAP_ORDER=$O RECAP_COALESCE_MS=$C RECAP_RUN=$id "$HOME/recap-env/bin/ryu-manager" --observe-links \
     --ofp-listen-host 127.0.0.1 src/controller/baseline_controller.py \
     > "logs/$id.log" 2>&1 &
   ryu_pid=$!
