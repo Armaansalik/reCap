@@ -29,7 +29,7 @@ FAILURE_SETS = {
     5: [("s1", "s5"), ("s3", "s5"), ("s2", "s5"), ("s4", "s5"), ("s1", "s2")],
 }
 HEADER = ["run_id", "policy", "failures", "groups_per_service", "flow_groups",
-          "sent", "received", "lost", "p1_outage_ms"]
+          "sent", "received", "lost", "p1_outage_ms", "p3_outage_ms"]
 
 
 def wait_for(path, timeout):
@@ -87,7 +87,14 @@ def main():
         run_s = args.interval * args.count
         h4.cmd("%s %s recv --port %d --duration %.1f --out %s &"
                % (sys.executable, probe, port, run_s + 6, out))
+        h3, h6 = net.get("h3"), net.get("h6")
+        out3 = "/tmp/%s_recv_p3.txt" % args.run_id
+        h6.cmd("%s %s recv --port %d --duration %.1f --out %s &"
+               % (sys.executable, probe, port, run_s + 6, out3))
         time.sleep(1.0)
+        h3.cmd("%s %s send --dst %s --port %d --interval %s --count %d &"
+               % (sys.executable, probe, h6.IP(), port, args.interval,
+                  args.count))
         h1.cmd("%s %s send --dst %s --port %d --interval %s --count %d &"
                % (sys.executable, probe, h4.IP(), port, args.interval,
                   args.count))
@@ -98,6 +105,8 @@ def main():
         time.sleep(run_s - args.fail_after + 7)
         with open(out) as handle:
             result = analyze(handle.read(), args.interval, args.count)
+        with open(out3) as handle:
+            p3 = analyze(handle.read(), args.interval, args.count)
     finally:
         open(os.path.join(args.results, ".recording_off"), "w").close()
         net.stop()
@@ -106,7 +115,7 @@ def main():
 
     row = [args.run_id, args.policy, args.failures, args.groups,
            3 * args.groups, result["sent"], result["received"],
-           result["lost"], result["outage_ms"]]
+           result["lost"], result["outage_ms"], p3["outage_ms"]]
     path = os.path.join(args.results, "t3_burst.csv")
     new = not os.path.exists(path)
     with open(path, "a", newline="") as handle:
