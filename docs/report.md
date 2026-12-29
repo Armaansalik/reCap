@@ -1,0 +1,50 @@
+# ReCap: progress report
+
+## 1. Problem
+When several links fail close together, the SDN controller must rewrite many flow rules. A basic reactive controller handles each failure separately and treats all traffic alike, so critical services wait behind less urgent ones.
+
+## 2. Question
+Does ordering recovery by service priority shorten the outage of critical traffic, beyond what grouping the failures already achieves, and what does it cost low-priority traffic?
+
+## 3. Related work
+- **Base paper:** *Swift Recovery* (IEEE Access, 2024) reduces the flow entries needed to survive multiple link failures. It does not report recovery time or service priority.
+- *Priority-Aware Dual-Queue Buffering for Reactive SDN Fault Management With Reduced Loss* uses priority for packet buffering. ReCap applies priority to the order of rule updates.
+
+The literature search is not complete, so no claim of novelty is made.
+
+## 4. Method
+- Mininet, Open vSwitch, OpenFlow 1.3 and Ryu on one Ubuntu laptop.
+- Six switches and six hosts, with a primary and a backup hub.
+- 600 flow groups, 200 per priority class. Each is matched on MAC addresses and UDP port.
+- Five links are taken down one straight after another by the test script.
+- A UDP probe sends a packet every 10 ms on one P1 and one P3 group. Outage is the longest gap in arrivals, minus the normal interval.
+- **Baseline:** recompute paths at every link event. **Grouping:** collect events for 50 ms, then recompute once. **Priority:** grouping, then P1, P2, P3.
+- 10 runs per method, rotating the order, with the controller restarted each run.
+
+## 5. Results (mean, with range)
+
+| Method | P1 outage (ms) | P3 outage (ms) |
+|---|---|---|
+| Baseline | 551 (386 to 697) | 532 (357 to 677) |
+| Grouping | 323 (266 to 387) | 305 (246 to 367) |
+| Grouping + priority | 195 (167 to 207) | 400 (327 to 437) |
+
+- Grouping lowers P1 outage by 41% against the baseline.
+- Priority lowers it by a further 40% against grouping. All 10 priority runs were below all 10 grouping runs.
+- P3 outage is 31% higher than with grouping, but 25% lower than the baseline.
+- Priority changes the order of updates, not their number.
+
+## 6. Limitations
+- One failure set, one workload size and one topology.
+- Emulation on a single laptop, not physical switches.
+- P2 outage is not measured.
+- The 50 ms window was chosen, not tuned.
+- Admission control against controller, table and link budgets is not implemented.
+- There is no protection against starvation of low-priority traffic.
+- Timing varied between test sessions, so methods should only be compared within one session.
+
+## 7. Next work
+1. Test 1, 2 and 5 failures and several workload sizes.
+2. Measure P2.
+3. Try other grouping windows.
+4. Add admission control and aging, then repeat the comparison.
