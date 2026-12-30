@@ -70,6 +70,23 @@ Batched methods send 100 flows, then wait for the switches to confirm. RBPS also
 - RBPS was slower than unbatched priority for all three classes, and its reserved shares did not help P3.
 - The selected method is grouping + priority without batching.
 
+### CPU-limited controller (5 failures, 5 runs each)
+
+The controller shared one CPU core with two busy workers.
+
+| Method | P1 (ms) | P2 (ms) | P3 (ms) |
+|---|---|---|---|
+| Baseline | 2098 | 2100 | 2078 |
+| Grouping | 634 | 634 | 622 |
+| Grouping + priority | 254 | 600 | 902 |
+| Batched FIFO | 632 | 634 | 620 |
+| Batched fixed priority | 242 | 554 | 844 |
+| Batched RBPS | 234 | 496 | 720 |
+
+- Priority kept P1 outage 60% below grouping. Every priority run was below every grouping run for P1. P3 was 45% higher.
+- RBPS had the lowest means, but the evidence does not show it is better than priority. Runs fell into a slow group and a fast group, RBPS happened to have fewer slow runs, and within each group it was no faster. A permutation test gave p of about 0.26.
+- The cause of the slow and fast groups is not known.
+
 ## 6. Limitations
 - One workload size, one topology and one fixed link set per failure count.
 - Emulation on a single laptop, not physical switches.
@@ -82,4 +99,4 @@ Batched methods send 100 flows, then wait for the switches to confirm. RBPS also
 1. Test several workload sizes.
 2. React at once to a single failure and group only when more follow.
 3. Try other grouping windows.
-4. Test whether batching helps when controller CPU is limited.
+4. Repeat the CPU-limited test with more runs and a fixed CPU speed.
