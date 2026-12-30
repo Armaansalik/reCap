@@ -53,16 +53,33 @@ The literature search is not complete, so no claim of novelty is made.
 - With 1 failure, grouping alone was slower for P1 than the baseline (245 against 221 ms), so waiting 50 ms does not pay off for a single failure.
 - Each cell is the mean of 5 runs.
 
+### Scheduler comparison (5 failures)
+
+Batched methods send 100 flows, then wait for the switches to confirm. RBPS also reserves 20% of each batch for P2 and 10% for P3.
+
+| Method | P1 (ms) | P2 (ms) | P3 (ms) | Runs |
+|---|---|---|---|---|
+| Baseline | 553 | 554 | 539 | 10 |
+| Grouping | 342 | 343 | 323 | 10 |
+| Grouping + priority | 187 | 317 | 401 | 10 |
+| Batched FIFO | 376 | 376 | 356 | 10 |
+| Batched fixed priority | 193 | 336 | 442 | 10 |
+| Batched RBPS | 213 | 366 | 459 | 10 |
+
+- Batched FIFO was slower than grouping alone, so waiting between batches added delay in this setup.
+- RBPS was slower than unbatched priority for all three classes, and its reserved shares did not help P3.
+- The selected method is grouping + priority without batching.
+
 ## 6. Limitations
 - One workload size, one topology and one fixed link set per failure count.
 - Emulation on a single laptop, not physical switches.
 - The 50 ms window was chosen, not tuned.
-- Admission control against controller, table and link budgets is not implemented.
-- There is no protection against starvation of low-priority traffic.
+- Batches are limited by flow count; switch table and link capacity budgets are not implemented.
+- The selected method has no protection against starvation of low-priority traffic.
 - Timing varied between test sessions, so methods should only be compared within one session.
 
 ## 7. Next work
 1. Test several workload sizes.
 2. React at once to a single failure and group only when more follow.
 3. Try other grouping windows.
-4. Add admission control and aging, then repeat the comparison.
+4. Test whether batching helps when controller CPU is limited.

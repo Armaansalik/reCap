@@ -17,7 +17,7 @@ S=${RECAP_SCHED:-off}
 for i in $(seq 1 "$RUNS"); do
   id="t3-f${F}-g${G}-c${C}-${O}-${S}-${i}"
   sudo mn -c >/dev/null 2>&1
-  RECAP_SCHED=$S RECAP_ORDER=$O RECAP_COALESCE_MS=$C RECAP_RUN=$id "$HOME/recap-env/bin/ryu-manager" --observe-links \
+  RECAP_SCHED=$S RECAP_ORDER=$O RECAP_COALESCE_MS=$C RECAP_RUN=$id ${RECAP_PIN:-} "$HOME/recap-env/bin/ryu-manager" --observe-links \
     --ofp-listen-host 127.0.0.1 src/controller/baseline_controller.py \
     > "logs/$id.log" 2>&1 &
   ryu_pid=$!

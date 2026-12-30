@@ -52,7 +52,8 @@ python3 dashboard/app.py
 |---|---|
 | `RECAP_COALESCE_MS=0` | Baseline |
 | `RECAP_COALESCE_MS=50` | Group failures for 50 ms |
-| `RECAP_ORDER=priority` | Reprogram P1 first |
+| `RECAP_ORDER=priority` | Reprogram P1 first (selected method) |
+| `RECAP_SCHED=fifo`, `fixed` or `rbps` | Batched schedulers, for comparison |
 
 ## Layout
 
