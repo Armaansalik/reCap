@@ -7,7 +7,6 @@ Then open:               http://127.0.0.1:8000
 import csv
 import json
 import os
-import re
 import shutil
 import subprocess
 import threading
@@ -135,11 +134,11 @@ function frame(now){
   const[x,y]=point(PATHS[d.c][back?1:0],((still?0:now/2600)+d.i/3)%1);
   d.e.setAttribute('cx',x);d.e.setAttribute('cy',y+(d.c=='p1'?-4:4));d.e.style.opacity=lost?0:1}
  if(since!==null){
-  for(const c of ['p1','p3']){const n=c[1],t=Math.min(since,restore[c]);$('f'+n).style.width=t/top()*100+'%';$('v'+n).textContent=Math.round(t/10)+' ms'}
+  for(const c of ['p1','p3']){const n=c[1],t=Math.min(since,restore[c]);$('f'+n).style.width=t/peak()*100+'%';$('v'+n).textContent=Math.round(t/10)+' ms'}
   const a=since>=restore.p1,b=since>=restore.p3;
   $('caption').textContent=a&&b?'Recovered through the backup hub. The five links stay broken.':a?'P1 is back. P3 is still waiting.':b?'P3 is back. P1 is still waiting.':'Five links down. Traffic is interrupted.'}
  requestAnimationFrame(frame)}
-const top=()=>10*Math.max(1,...data.flatMap(m=>[m.p1,m.p3]).filter(Boolean).map(s=>s.mean));
+const peak=()=>10*Math.max(1,...data.flatMap(m=>[m.p1,m.p3]).filter(Boolean).map(s=>s.mean));
 function replay(values){
  const m=data.find(m=>m.key==sel),v=values||(m&&m.p1&&m.p3&&{p1:m.p1.mean,p3:m.p3.mean});
  if(!v){$('caption').textContent='No saved data for this method.';return}

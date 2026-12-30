@@ -46,6 +46,8 @@ RUN_ID = os.environ.get("RECAP_RUN", time.strftime("%Y%m%d-%H%M%S"))
 COALESCE_MS = int(os.environ.get("RECAP_COALESCE_MS", "0"))
 # "fifo" = table order; "priority" = P1, then P2, P3, then the rest
 ORDER = os.environ.get("RECAP_ORDER", "fifo")
+# wait this long after a repair before moving traffic back (-1 = never)
+FAILBACK_MS = int(os.environ.get("RECAP_FAILBACK_MS", "2000"))
 SCHED = os.environ.get("RECAP_SCHED", "off")   # off, fifo, fixed, rbps
 BATCH = int(os.environ.get("RECAP_BATCH", "100"))   # flows per batch
 CSV_HEADER = ["run_id", "event_id", "link", "affected_flows",
@@ -75,6 +77,14 @@ class EventFlush(event.EventBase):
     """Coalescing window has ended."""
 
 
+class EventFailback(event.EventBase):
+    """A repaired link has stayed up for the hold-down time."""
+
+    def __init__(self, generation):
+        super(EventFailback, self).__init__()
+        self.generation = generation
+
+
 class BaselineController(app_manager.RyuApp):
     OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
 
@@ -87,6 +97,7 @@ class BaselineController(app_manager.RyuApp):
         self.hosts = {}           # mac -> (dpid, port)
         self.flows = {}           # (src mac, dst mac) -> FlowRecord
         self.down_links = set()
+        self.failback_gen = 0
         self.waiting = []         # (link key, label, detected)
         self.barriers = {}        # (dpid, xid) -> event id
         self.recoveries = {}
@@ -136,7 +147,35 @@ class BaselineController(app_manager.RyuApp):
         self.fabric.add_link(src.dpid, src.port_no, dst.dpid, dst.port_no)
         self.link_ports.setdefault(src.dpid, set()).add(src.port_no)
         self.link_ports.setdefault(dst.dpid, set()).add(dst.port_no)
-        self.down_links.discard(frozenset((src.dpid, dst.dpid)))
+        key = frozenset((src.dpid, dst.dpid))
+        if key in self.down_links:        # a repair, not first discovery
+            self.down_links.discard(key)
+            self.failback_gen += 1        # a newer repair restarts the wait
+            if FAILBACK_MS >= 0:
+                hub.spawn_after(FAILBACK_MS / 1000.0, self.send_event,
+                                self.name, EventFailback(self.failback_gen))
+
+    @set_ev_cls(EventFailback)
+    def _failback(self, ev):
+        if ev.generation != self.failback_gen:
+            return
+        moves = []
+        for rec in list(self.flows.values()):
+            hops = self.fabric.better_route(self.hosts[rec.src],
+                                            self.hosts[rec.dst], rec.hops)
+            if hops:
+                moves.append((rec, hops))
+        if ORDER == "priority":
+            moves.sort(key=lambda m: m[0].prio_class or 4)
+        before = self.flowmod_count
+        for rec, hops in moves:            # ingress switch is changed last
+            self._program(rec.src, rec.dst, hops, set(), rec.port,
+                          rec.prio_class, reverse=True)
+        self.logger.info("Failback: moved %d flows, %d flow-mods",
+                         len(moves), self.flowmod_count - before)
+        with open(os.path.join(RESULTS_DIR, "failback_events.csv"), "a") as out:
+            out.write("%s,%d,%d\n" % (RUN_ID, len(moves),
+                                      self.flowmod_count - before))
 
     @set_ev_cls(topo_event.EventLinkDelete)
     def _link_delete(self, ev):
@@ -310,12 +349,13 @@ class BaselineController(app_manager.RyuApp):
         return parser.OFPMatch(eth_type=IPV4, ip_proto=UDP, eth_src=src,
                                eth_dst=dst, udp_dst=port)
 
-    def _program(self, src, dst, hops, touched, port=None, prio_class=0):
+    def _program(self, src, dst, hops, touched, port=None, prio_class=0,
+                 reverse=False):
         """Install a path; remove rules left on switches no longer used."""
         key = (src, dst, port)
         old = self.flows.get(key)
         priority = FLOW_PRIORITY if port is None else GROUP_PRIORITY
-        for hop in hops:
+        for hop in (hops[::-1] if reverse else hops):
             dp = self.datapaths[hop.dpid]
             parser = dp.ofproto_parser
             actions = [parser.OFPActionOutput(hop.out_port)]

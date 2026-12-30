@@ -30,6 +30,23 @@ class Fabric(object):
         self._ports.pop((dpid_a, dpid_b), None)
         self._ports.pop((dpid_b, dpid_a), None)
 
+    def cost(self, hops):
+        """Total link cost of a hop list, or None if a link is missing."""
+        total = 0
+        for a, b in zip(hops, hops[1:]):
+            if not self.graph.has_edge(a.dpid, b.dpid):
+                return None
+            total += self.graph[a.dpid][b.dpid]["weight"]
+        return total
+
+    def better_route(self, src_attach, dst_attach, current):
+        """A strictly cheaper route than `current`, else None."""
+        new = self.route(src_attach, dst_attach)
+        old = self.cost(current)
+        if new is None or (old is not None and self.cost(new) >= old):
+            return None
+        return new
+
     def route(self, src_attach, dst_attach):
         """Hops for a flow between two (dpid, port) attachments.
 
