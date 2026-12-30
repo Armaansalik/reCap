@@ -1,18 +1,12 @@
-"""Baseline A: conventional reactive recovery controller (OpenFlow 1.3).
+"""ReCap recovery controller (OpenFlow 1.3, Ryu).
 
-Learns host locations, installs shortest-path flows (OSPF-style link costs)
-and, when a link fails, recomputes and reinstalls every affected flow
-immediately, with no admission control or prioritisation. Each failure event
-is logged to results/baseline_events.csv.
+Learns hosts, installs shortest-path flows, restores failed paths (optionally
+grouped and in priority order) and moves traffic back after a repair.
 
-Run (from the project root, inside the Ryu virtualenv):
-    ryu-manager --observe-links --ofp-listen-host 127.0.0.1 \
-        src/controller/baseline_controller.py
+    ryu-manager --observe-links src/controller/recap_controller.py
 """
 import csv
-import json
 import os
-import sqlite3
 import sys
 import time
 
@@ -31,34 +25,22 @@ from routing import Fabric, link_keys  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "scheduler"))
 from rbps import next_batch  # noqa: E402
-from workload import groups as workload_groups  # noqa: E402
+from config import (BATCH, COALESCE_MS, EXPERIMENT, FAILBACK_MS, ORDER,  # noqa: E402
+                    RESULTS_DIR, RUN_ID, SCHED, flow_class,
+                    link_cost)
+from experiment import WorkloadMixin  # noqa: E402
+from monitor import MonitorMixin  # noqa: E402
 
 app_manager.require_app("ryu.topology.switches", api_style=False)
 
-BACKUP_DPIDS = {6}          # s6 carries the 20 Mbit/s backup links
 FLOW_PRIORITY = 100
 GROUP_PRIORITY = 200
 IPV4 = 0x0800
 UDP = 17
-RESULTS_DIR = os.environ.get("RECAP_RESULTS", "results")
-RUN_ID = os.environ.get("RECAP_RUN", time.strftime("%Y%m%d-%H%M%S"))
-# 0 = react to every link event (Baseline A); >0 = gather events first
-COALESCE_MS = int(os.environ.get("RECAP_COALESCE_MS", "0"))
-# "fifo" = table order; "priority" = P1, then P2, P3, then the rest
-ORDER = os.environ.get("RECAP_ORDER", "fifo")
-# wait this long after a repair before moving traffic back (-1 = never)
-FAILBACK_MS = int(os.environ.get("RECAP_FAILBACK_MS", "2000"))
-SCHED = os.environ.get("RECAP_SCHED", "off")   # off, fifo, fixed, rbps
-BATCH = int(os.environ.get("RECAP_BATCH", "100"))   # flows per batch
 CSV_HEADER = ["run_id", "event_id", "link", "affected_flows",
               "unreachable_flows", "flow_mods", "switches_touched",
               "detect_to_barrier_ms", "controller_cpu_ms",
               "affected_p1", "affected_p2", "affected_p3", "coalesce_ms", "order"]
-
-
-def link_cost(dpid_a, dpid_b):
-    """Administrative cost: backup links are less preferred (like OSPF)."""
-    return 3 if (dpid_a in BACKUP_DPIDS or dpid_b in BACKUP_DPIDS) else 1
 
 
 class FlowRecord(object):
@@ -85,11 +67,11 @@ class EventFailback(event.EventBase):
         self.generation = generation
 
 
-class BaselineController(app_manager.RyuApp):
+class ReCapController(WorkloadMixin, MonitorMixin, app_manager.RyuApp):
     OFP_VERSIONS = [ofproto_v1_3.OFP_VERSION]
 
     def __init__(self, *args, **kwargs):
-        super(BaselineController, self).__init__(*args, **kwargs)
+        super(ReCapController, self).__init__(*args, **kwargs)
         self.fabric = Fabric(link_cost)
         self.datapaths = {}
         self.switch_ports = {}    # dpid -> set of physical port numbers
@@ -111,7 +93,8 @@ class BaselineController(app_manager.RyuApp):
         if not os.path.exists(self.csv_path):
             with open(self.csv_path, "w", newline="") as handle:
                 csv.writer(handle).writerow(CSV_HEADER)
-        hub.spawn(self._workload_watcher)
+        if EXPERIMENT:
+            hub.spawn(self._workload_watcher)
         self.db = None
         hub.spawn(self._monitor)
 
@@ -282,36 +265,6 @@ class BaselineController(app_manager.RyuApp):
         if not state["pending"]:
             self._next(event_id)
 
-    # ---- monitoring (SQLite) -----------------------------------------------
-    def _monitor(self):
-        db = sqlite3.connect(os.path.join(RESULTS_DIR, "metrics.db"))
-        db.execute("CREATE TABLE IF NOT EXISTS controller (run_id, t, cpu_pct,"
-                   " rss_mb, queued, flows)")
-        db.execute("CREATE TABLE IF NOT EXISTS ports (run_id, t, dpid, port,"
-                   " tx_bytes, tx_dropped)")
-        self.db = db
-        while True:
-            queued = sum(len(s["queue"]) for s in self.recoveries.values())
-            db.execute("INSERT INTO controller VALUES (?,?,?,?,?,?)",
-                       (RUN_ID, time.time(), self.process.cpu_percent(None),
-                        self.process.memory_info().rss / 1e6, queued,
-                        len(self.flows)))
-            db.commit()
-            for dp in list(self.datapaths.values()):
-                dp.send_msg(dp.ofproto_parser.OFPPortStatsRequest(
-                    dp, 0, dp.ofproto.OFPP_ANY))
-            hub.sleep(0.5)
-
-    @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
-    def _port_stats(self, ev):
-        if self.db is None:
-            return
-        now, dpid = time.time(), ev.msg.datapath.id
-        self.db.executemany(
-            "INSERT INTO ports VALUES (?,?,?,?,?,?)",
-            [(RUN_ID, now, dpid, p.port_no, p.tx_bytes, p.tx_dropped)
-             for p in ev.msg.body])
-
     def _finish(self, event_id):
         state = self.recoveries.pop(event_id)
         if os.path.exists(os.path.join(RESULTS_DIR, ".recording_off")):
@@ -368,7 +321,8 @@ class BaselineController(app_manager.RyuApp):
                 if hop.dpid not in keep:
                     self._delete(old, hop.dpid)
                     touched.add(hop.dpid)
-        self.flows[key] = FlowRecord(src, dst, hops, port, prio_class)
+        self.flows[key] = FlowRecord(src, dst, hops, port,
+                                     prio_class or flow_class(src, dst))
 
     def _withdraw(self, rec, touched):
         for hop in rec.hops:
@@ -384,43 +338,6 @@ class BaselineController(app_manager.RyuApp):
         self._flow_mod(dp, dp.ofproto.OFPFC_DELETE_STRICT, rec.of_priority,
                        self._match(parser, rec.src, rec.dst, rec.port))
 
-    # ---- synthetic workload (flow groups) ---------------------------------
-    def _workload_watcher(self):
-        """Experiment scripts ask for a workload by dropping a JSON file."""
-        request = os.path.join(RESULTS_DIR, "workload.request")
-        while True:
-            hub.sleep(0.5)
-            if not os.path.exists(request):
-                continue
-            try:
-                with open(request) as handle:
-                    per_service = int(json.load(handle)["per_service"])
-                os.remove(request)
-                self._install_workload(per_service)
-            except Exception as exc:          # keep the watcher alive
-                self.logger.error("workload request failed: %s", exc)
-
-    def _install_workload(self, per_service):
-        touched = set()
-        count = 0
-        for g in workload_groups(per_service):
-            if g.src not in self.hosts or g.dst not in self.hosts:
-                self.logger.error("hosts not learned yet: run pingAll first")
-                return
-            hops = self.fabric.route(self.hosts[g.src], self.hosts[g.dst])
-            if hops:
-                self._program(g.src, g.dst, hops, touched, g.port, g.priority)
-                count += 1
-        for dpid in touched:
-            dp = self.datapaths[dpid]
-            req = dp.ofproto_parser.OFPBarrierRequest(dp)
-            dp.send_msg(req)
-            self.wl_pending.add((dpid, req.xid))
-        if not self.wl_pending:
-            open(os.path.join(RESULTS_DIR, "workload.done"), "w").close()
-        self.logger.info("Installed %d flow groups (%d per service)",
-                         count, per_service)
-
     # ---- reactive flow setup ----------------------------------------------
     @set_ev_cls(ofp_event.EventOFPPacketIn, MAIN_DISPATCHER)
     def _packet_in(self, ev):
@@ -428,7 +345,9 @@ class BaselineController(app_manager.RyuApp):
         dp = msg.datapath
         in_port = msg.match["in_port"]
         eth = packet.Packet(msg.data).get_protocol(ethernet.ethernet)
-        if eth is None or eth.ethertype != ether_types.ETH_TYPE_IP:
+        # ARP must pass too: real hosts have no static ARP table
+        if eth is None or eth.ethertype not in (ether_types.ETH_TYPE_IP,
+                                                ether_types.ETH_TYPE_ARP):
             return
         if in_port in self.link_ports.get(dp.id, ()):
             return

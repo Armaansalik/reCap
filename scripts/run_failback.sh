@@ -5,7 +5,7 @@ mkdir -p logs
 sudo mn -c >/dev/null 2>&1
 RECAP_RUN=failback RECAP_COALESCE_MS=50 RECAP_ORDER=priority \
   "$HOME/recap-env/bin/ryu-manager" --observe-links --ofp-listen-host 127.0.0.1 \
-  src/controller/baseline_controller.py > logs/failback.log 2>&1 &
+  src/controller/recap_controller.py > logs/failback.log 2>&1 &
 ryu=$!
 sleep 4
 sudo python3 experiments/t4_failback.py 2>&1 | grep -v sch_htb

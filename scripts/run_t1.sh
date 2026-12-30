@@ -8,7 +8,7 @@ for i in $(seq 1 "$RUNS"); do
   id=$(printf 't1-%03d' "$i")
   sudo mn -c >/dev/null 2>&1
   RECAP_RUN=$id "$HOME/recap-env/bin/ryu-manager" --observe-links \
-    --ofp-listen-host 127.0.0.1 src/controller/baseline_controller.py \
+    --ofp-listen-host 127.0.0.1 src/controller/recap_controller.py \
     > "logs/$id.log" 2>&1 &
   ryu_pid=$!
   sleep 4

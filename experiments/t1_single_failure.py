@@ -5,7 +5,7 @@ Needs the controller running (see README) and root. Run with system Python:
     sudo python3 experiments/t1_single_failure.py --run-id t1-001
 Start the controller with the same id so both CSV files can be joined:
     RECAP_RUN=t1-001 ryu-manager --observe-links --ofp-listen-host 127.0.0.1 \
-        src/controller/baseline_controller.py
+        src/controller/recap_controller.py
 """
 import argparse
 import csv
