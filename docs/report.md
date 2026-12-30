@@ -100,3 +100,10 @@ The controller shared one CPU core with two busy workers.
 2. React at once to a single failure and group only when more follow.
 3. Try other grouping windows.
 4. Repeat the CPU-limited test with more runs and a fixed CPU speed.
+
+## 8. Repair and failback
+A repaired link must stay up for 2 seconds before traffic returns to the cheaper path.
+
+- Two scripted Mininet runs, each moving 416 flows back: 0 of 1,200 P1 probe packets lost in both.
+- Without static ARP entries: all 30 host pairs reachable, with failover and failback working.
+- Not tested on physical switches. Loss-free failback is not guaranteed.
