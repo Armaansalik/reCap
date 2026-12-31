@@ -87,6 +87,20 @@ The controller shared one CPU core with two busy workers.
 - RBPS had the lowest means, but the evidence does not show it is better than priority. Runs fell into a slow group and a fast group, RBPS happened to have fewer slow runs, and within each group it was no faster. A permutation test gave p of about 0.26.
 - The cause of the slow and fast groups is not known.
 
+### Workload size (5 failures, 3 runs each)
+
+| Flow groups | Method | P1 (ms) | P3 (ms) |
+|---|---|---|---|
+| 150 | Baseline | 289 | 273 |
+| 150 | Grouping | 193 | 183 |
+| 150 | Grouping + priority | 113 | 193 |
+| 1,200 | Baseline | 1246 | 1230 |
+| 1,200 | Grouping | 503 | 483 |
+| 1,200 | Grouping + priority | 253 | 550 |
+
+- Priority lowered mean P1 outage against grouping by 41% at 150 flow groups and 50% at 1,200. The P1 ranges did not overlap at either size.
+- Mean P3 outage was 5% higher at 150 groups and 14% higher at 1,200. The P3 ranges overlapped, so 3 runs do not settle this cost.
+
 ## 6. Repair and failback
 A repaired link must stay up for 2 seconds before traffic returns to the cheaper path.
 
@@ -122,7 +136,7 @@ Five runs per cell, 600 flow groups.
 - No method was best in every scenario. The reason batched FIFO beats priority for staggered failures has not been investigated.
 
 ## 8. Limitations
-- One workload size, one topology and one fixed link set per failure count.
+- One topology and one fixed link set per failure count. Most tests used 600 flow groups; other sizes had only 3 runs.
 - Emulation on a single laptop, not physical switches.
 - The 50 ms window was chosen, not tuned.
 - Batches are limited by flow count; switch table and link capacity budgets are not implemented.
@@ -131,7 +145,7 @@ Five runs per cell, 600 flow groups.
 - Timing varied between test sessions, so methods should only be compared within one session.
 
 ## 9. Next work
-1. Test several workload sizes.
+1. Repeat the workload-size test with more runs.
 2. React at once to a single failure and group only when more follow.
 3. Try other grouping windows.
 4. Repeat the CPU-limited test with more runs and a fixed CPU speed.
