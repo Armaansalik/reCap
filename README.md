@@ -61,6 +61,9 @@ RECAP_COALESCE_MS=50 RECAP_ORDER=priority scripts/run_t3.sh 5 200 1
 # experiment matrix, 75 runs (move results/matrix.csv aside first)
 scripts/run_matrix.sh
 
+# repeat CPU-limited, workload-size and staggered tests (over an hour)
+scripts/run_repeats.sh
+
 # fail five links, repair them, count lost packets
 scripts/run_selfheal.sh
 

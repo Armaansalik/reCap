@@ -7,10 +7,11 @@ When several links fail close together, the SDN controller must rewrite many flo
 Does ordering recovery by service priority shorten the outage of critical traffic, beyond what grouping the failures already achieves, and what does it cost low-priority traffic?
 
 ## 3. Related work
-- **Base paper:** *Swift Recovery* (IEEE Access, 2024) reduces the flow entries needed to survive multiple link failures. It does not report recovery time or service priority.
-- *Priority-Aware Dual-Queue Buffering for Reactive SDN Fault Management With Reduced Loss* uses priority for packet buffering. ReCap applies priority to the order of rule updates.
+- **Base paper:** *Swift Recovery* (IEEE Access, 2024) uses pre-built spanning trees to reduce the flow entries needed under multiple link failures. It reports flow-entry counts, not measured recovery time, and does not consider service priority.
+- *Priority-Aware Dual-Queue Buffering* (IEEE TNSM, 2026) uses priority to buffer packets and choose backup paths, and is evaluated by simulation. ReCap applies priority to the order of rule updates.
+- Work on controller failures (IEEE JSAC, 2025) and on update scheduling (IEEE TNSM, 2025; SWFAN, 2016) addresses load balance or congestion, not the order in which failed services are restored.
 
-The literature search is not complete, so no claim of novelty is made.
+See [the comparison table](literature.md). The literature search is not complete, so no claim of novelty is made.
 
 ## 4. Method
 - Mininet, Open vSwitch, OpenFlow 1.3 and Ryu on one Ubuntu laptop.
@@ -162,7 +163,21 @@ Five runs per cell, 600 flow groups.
 - When links fail together, grouping + priority gave the lowest P1 outage, level with batched RBPS for one failure.
 - When failures arrive 100 ms apart, the 50 ms window cannot group them. Batched FIFO then had the lowest P1 outage and loss.
 - With one failure, grouping alone was worse than the baseline.
-- No method was best in every scenario. The reason batched FIFO beats priority for staggered failures has not been investigated.
+- No method was best in every scenario. A likely reason is given below.
+
+### Why batched FIFO did better with staggered failures
+
+From the recovery event log of these runs (failures 100 ms apart):
+
+| Method | Recovery events per run | Mean flow-mods |
+|---|---|---|
+| Baseline | 5 | 7,012 |
+| Grouping + priority | 2 to 3 | 4,544 |
+| Batched FIFO | 3 to 4 | 5,103 |
+
+- The failures were further apart than the 50 ms window, yet the unbatched controller often handled the last four as one event. This suggests it was still busy with the first recovery and could not act on new failures.
+- Batched FIFO returns to the event loop after every 100 flows, so it can act on a new failure sooner, even though it sends more flow-mods.
+- This explanation fits the log but has not been tested directly. A test is to run batched fixed priority in the same scenario: if it is right, that method should also beat unbatched priority.
 
 ## 8. Limitations
 - One topology and one fixed link set per failure count. Most tests used 600 flow groups; other sizes had only 3 runs.
@@ -178,4 +193,4 @@ Five runs per cell, 600 flow groups.
 2. React at once to a single failure and group only when more follow.
 3. Choose the grouping window from how failures arrive, instead of fixing it.
 4. Repeat the CPU-limited test with more runs and a fixed CPU speed.
-5. Find out why batched FIFO did better than priority when failures arrived 100 ms apart.
+5. Test the explanation for why batched FIFO did better with staggered failures.

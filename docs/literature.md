@@ -2,11 +2,11 @@
 
 | Work | What it does | What ReCap looks at instead |
 |---|---|---|
-| Swift Recovery, IEEE Access 2024 (base paper) | Fewer flow entries to survive multiple link failures | Recovery time and service priority |
-| Priority-Aware Dual-Queue Buffering for Reactive SDN Fault Management (IEEE TNSM 2026) | P1/P2 queues for buffered packets; sequential failures | Order of rule updates under simultaneous failures |
-| Maintaining Predictable Traffic Engineering Performance Under Controller Failures for SD-WANs (IEEE JSAC 2025) | Models a fixed controller capacity; controller failures | Link failures, measured in emulation |
-| Flow Update Model Based on Probability Distribution of Migration Time (IEEE TNSM 2025) | Times route-change commands | Which flows are restored first |
-| Multi-step flow update scheduling (Liu et al., venue to be confirmed) | Table, link and CPU limits; no service priority | Priority and its cost to other classes |
+| Hieu and Kitsuwan, *Swift Recovery*, IEEE Access 2024 (base paper) | Pre-built directed spanning trees plus recovery rules, to reduce flow entries under multiple link failures. Demonstrated with Ryu and a Pica8 switch | Measured outage and service priority |
+| Menaceur et al., *Priority-Aware Dual-Queue Buffering*, IEEE TNSM 2026 | Buffers two priority classes during recovery and sends them over disjoint backup paths. Simulation with three sequential link failures | Order of rule updates, measured in emulation |
+| Dou and Guo, *Predictable Traffic Engineering Under Controller Failures*, IEEE JSAC 2025 | After controller failures, reassigns and reroutes flows to balance link load within controller capacity. Simulation | Link failures and outage time |
+| Uneyama, Sato and Oki, *Flow Update Model Based on Probability Distribution of Migration Time*, IEEE TNSM 2025 | Chooses when to send route-change commands in a planned update, to reduce expected excess traffic | Recovery after failures, and which flows are restored first |
+| Liu et al., *Scheduling Multi-flow Network Updates in Software-Defined NFV Systems*, SWFAN workshop (IEEE INFOCOM) 2016 | Orders a multi-step update within link, flow-table and CPU limits | Service priority and its cost to other classes |
 
-The search is incomplete, so no claim of novelty is made. Check each summary
-against the paper before citing it.
+These summaries were checked against the papers. The wider literature search is
+incomplete, so no claim of novelty is made.
