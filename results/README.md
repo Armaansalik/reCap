@@ -8,6 +8,7 @@
 | `eval_cpu_limited.csv` | CPU-limited controller |
 | `matrix.csv` | Simultaneous and staggered failures (report section 7) |
 | `sizes.csv` | 150 and 1,200 flow groups |
+| `windows.csv` | Grouping windows of 10 to 500 ms |
 | `archive/` | Earlier runs, not used for the figures above |
 
 The other files are logs and outputs written by the controller, scripts and dashboard.

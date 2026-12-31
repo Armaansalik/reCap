@@ -101,6 +101,20 @@ The controller shared one CPU core with two busy workers.
 - Priority lowered mean P1 outage against grouping by 41% at 150 flow groups and 50% at 1,200. The P1 ranges did not overlap at either size.
 - Mean P3 outage was 5% higher at 150 groups and 14% higher at 1,200. The P3 ranges overlapped, so 3 runs do not settle this cost.
 
+### Grouping window (grouping + priority, 5 failures, 600 flow groups, 3 runs each)
+
+| Window | P1 together (ms) | P1 100 ms apart (ms) | P3 together (ms) | P3 100 ms apart (ms) |
+|---|---|---|---|---|
+| 10 ms | 479 | 503 | 660 | 470 |
+| 50 ms | 216 | 566 | 456 | 530 |
+| 100 ms | 256 | 723 | 496 | 720 |
+| 500 ms | 656 | 666 | 896 | 679 |
+
+- For failures at the same moment, 50 ms gave the lowest mean P1 and P3 outage.
+- With failures 100 ms apart, 10 ms had the lowest mean P1 outage, but its range (476 to 546 ms) met that of 50 ms (546 to 584 ms).
+- At 500 ms, P1 outage was about 660 ms in both cases, so waiting longer did not help.
+- No window was best in both cases.
+
 ## 6. Repair and failback
 A repaired link must stay up for 2 seconds before traffic returns to the cheaper path.
 
@@ -138,7 +152,7 @@ Five runs per cell, 600 flow groups.
 ## 8. Limitations
 - One topology and one fixed link set per failure count. Most tests used 600 flow groups; other sizes had only 3 runs.
 - Emulation on a single laptop, not physical switches.
-- The 50 ms window was chosen, not tuned.
+- The grouping window was tested at only four values, with 3 runs each.
 - Batches are limited by flow count; switch table and link capacity budgets are not implemented.
 - The selected method has no protection against starvation of low-priority traffic.
 - P1 packets lost counts every missing probe packet, while outage is only the longest gap, so the two can differ.
@@ -147,6 +161,6 @@ Five runs per cell, 600 flow groups.
 ## 9. Next work
 1. Repeat the workload-size test with more runs.
 2. React at once to a single failure and group only when more follow.
-3. Try other grouping windows.
+3. Choose the grouping window from how failures arrive, instead of fixing it.
 4. Repeat the CPU-limited test with more runs and a fixed CPU speed.
 5. Find out why batched FIFO did better than priority when failures arrived 100 ms apart.
