@@ -87,23 +87,51 @@ The controller shared one CPU core with two busy workers.
 - RBPS had the lowest means, but the evidence does not show it is better than priority. Runs fell into a slow group and a fast group, RBPS happened to have fewer slow runs, and within each group it was no faster. A permutation test gave p of about 0.26.
 - The cause of the slow and fast groups is not known.
 
-## 6. Limitations
-- One workload size, one topology and one fixed link set per failure count.
-- Emulation on a single laptop, not physical switches.
-- The 50 ms window was chosen, not tuned.
-- Batches are limited by flow count; switch table and link capacity budgets are not implemented.
-- The selected method has no protection against starvation of low-priority traffic.
-- Timing varied between test sessions, so methods should only be compared within one session.
-
-## 7. Next work
-1. Test several workload sizes.
-2. React at once to a single failure and group only when more follow.
-3. Try other grouping windows.
-4. Repeat the CPU-limited test with more runs and a fixed CPU speed.
-
-## 8. Repair and failback
+## 6. Repair and failback
 A repaired link must stay up for 2 seconds before traffic returns to the cheaper path.
 
 - Two scripted Mininet runs, each moving 416 flows back: 0 of 1,200 P1 probe packets lost in both.
 - Without static ARP entries: all 30 host pairs reachable, with failover and failback working.
 - Not tested on physical switches. Loss-free failback is not guaranteed.
+
+## 7. Simultaneous and staggered failures
+Five runs per cell, 600 flow groups.
+
+| Scenario | Method | P1 outage (ms) | P1 packets lost |
+|---|---|---|---|
+| 1 failure | Baseline | 235 | 23 |
+| 1 failure | Grouping | 297 | 30 |
+| 1 failure | Grouping + priority | 201 | 20 |
+| 1 failure | Batched FIFO | 267 | 27 |
+| 1 failure | Batched RBPS | 201 | 20 |
+| 5 together | Baseline | 610 | 60 |
+| 5 together | Grouping | 368 | 36 |
+| 5 together | Grouping + priority | 200 | 19 |
+| 5 together | Batched FIFO | 368 | 36 |
+| 5 together | Batched RBPS | 230 | 22 |
+| 5, 100 ms apart | Baseline | 664 | 66 |
+| 5, 100 ms apart | Grouping | 704 | 70 |
+| 5, 100 ms apart | Grouping + priority | 566 | 56 |
+| 5, 100 ms apart | Batched FIFO | 384 | 38 |
+| 5, 100 ms apart | Batched RBPS | 445 | 56 |
+
+- When links fail together, grouping + priority gave the lowest P1 outage, level with batched RBPS for one failure.
+- When failures arrive 100 ms apart, the 50 ms window cannot group them. Batched FIFO then had the lowest P1 outage and loss.
+- With one failure, grouping alone was worse than the baseline.
+- No method was best in every scenario. The reason batched FIFO beats priority for staggered failures has not been investigated.
+
+## 8. Limitations
+- One workload size, one topology and one fixed link set per failure count.
+- Emulation on a single laptop, not physical switches.
+- The 50 ms window was chosen, not tuned.
+- Batches are limited by flow count; switch table and link capacity budgets are not implemented.
+- The selected method has no protection against starvation of low-priority traffic.
+- P1 packets lost counts every missing probe packet, while outage is only the longest gap, so the two can differ.
+- Timing varied between test sessions, so methods should only be compared within one session.
+
+## 9. Next work
+1. Test several workload sizes.
+2. React at once to a single failure and group only when more follow.
+3. Try other grouping windows.
+4. Repeat the CPU-limited test with more runs and a fixed CPU speed.
+5. Find out why batched FIFO did better than priority when failures arrived 100 ms apart.

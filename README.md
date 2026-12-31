@@ -19,6 +19,20 @@ With 1 and 2 failures, priority also slows P2. These results come from an emulat
 
 ![Comparison chart](results/comparison.svg)
 
+### When priority is not enough
+
+Mean P1 outage from a separate set of 5 runs per method:
+
+| Method | 1 failure | 5 together | 5, 100 ms apart |
+|---|---|---|---|
+| Baseline | 235 ms | 610 ms | 664 ms |
+| Grouping | 297 ms | 368 ms | 704 ms |
+| Grouping + priority | 201 ms | 200 ms | 566 ms |
+| Batched FIFO | 267 ms | 368 ms | 384 ms |
+| Batched RBPS | 201 ms | 230 ms | 445 ms |
+
+When failures arrive 100 ms apart, the 50 ms window cannot group them, and batched FIFO did best.
+
 ## Test network
 
 | Flow | Hosts | Represents |
@@ -44,6 +58,12 @@ deactivate
 # one run: 5 failures, 200 flow groups per class
 RECAP_COALESCE_MS=50 RECAP_ORDER=priority scripts/run_t3.sh 5 200 1
 
+# experiment matrix, 75 runs (move results/matrix.csv aside first)
+scripts/run_matrix.sh
+
+# fail five links, repair them, count lost packets
+scripts/run_selfheal.sh
+
 # demo dashboard, then open http://127.0.0.1:8000
 python3 dashboard/app.py
 ```
@@ -59,6 +79,9 @@ python3 dashboard/app.py
 
 - `src/` topology and Ryu controller
 - `experiments/` failure tests and UDP probe
+- `scripts/` setup and test runners
+- `docs/` report, architecture, deployment and related work
+- `deploy/` Dockerfile and Terraform for a lab container (privileged)
 - `dashboard/` local demo page
 - `results/` measured data
 - `tests/` unit tests

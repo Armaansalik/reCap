@@ -7,7 +7,6 @@ recap-env/
 papers/
 results/.recording_off
 results/workload.*
-logs/
 results/metrics.db
 results/metrics.db*
 .terraform/
