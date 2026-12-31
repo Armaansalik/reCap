@@ -6,6 +6,8 @@ RESULTS_DIR = os.environ.get("RECAP_RESULTS", "results")
 RUN_ID = os.environ.get("RECAP_RUN", time.strftime("%Y%m%d-%H%M%S"))
 # 0 = react to every link event (baseline); >0 = gather events first
 COALESCE_MS = int(os.environ.get("RECAP_COALESCE_MS", "0"))
+# 1 = recover the first failure at once, then group those that follow
+ADAPTIVE = os.environ.get("RECAP_ADAPTIVE", "0") == "1"
 # "fifo" = table order; "priority" = P1, then P2, P3, then the rest
 ORDER = os.environ.get("RECAP_ORDER", "fifo")
 # hold-down after a repair before traffic moves back (-1 = never)

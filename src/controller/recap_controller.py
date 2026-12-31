@@ -25,7 +25,8 @@ from routing import Fabric, link_keys  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "scheduler"))
 from rbps import next_batch  # noqa: E402
-from config import (BATCH, COALESCE_MS, EXPERIMENT, FAILBACK_MS, ORDER,  # noqa: E402
+from grouping import GroupingWindow  # noqa: E402
+from config import (ADAPTIVE, BATCH, COALESCE_MS, EXPERIMENT, FAILBACK_MS, ORDER,  # noqa: E402
                     RESULTS_DIR, RUN_ID, SCHED, flow_class,
                     link_cost)
 from experiment import WorkloadMixin  # noqa: E402
@@ -81,6 +82,7 @@ class ReCapController(WorkloadMixin, MonitorMixin, app_manager.RyuApp):
         self.down_links = set()
         self.failback_gen = 0
         self.waiting = []         # (link key, label, detected)
+        self.window = GroupingWindow(COALESCE_MS, ADAPTIVE)
         self.barriers = {}        # (dpid, xid) -> event id
         self.recoveries = {}
         self.wl_pending = set()   # (dpid, xid) of workload barriers
@@ -171,14 +173,20 @@ class ReCapController(WorkloadMixin, MonitorMixin, app_manager.RyuApp):
         self.fabric.remove_link(a, b)
         self.waiting.append((key, "s%d-s%d" % (min(a, b), max(a, b)),
                              detected))
-        if not COALESCE_MS:
+        recover_now, start_timer = self.window.on_failure()
+        if start_timer:
+            self._start_window()
+        if recover_now:
             self._flush_waiting()
-        elif len(self.waiting) == 1:      # first failure opens the window
-            hub.spawn_after(COALESCE_MS / 1000.0, self.send_event,
-                            self.name, EventFlush())
+
+    def _start_window(self):
+        hub.spawn_after(COALESCE_MS / 1000.0, self.send_event,
+                        self.name, EventFlush())
 
     @set_ev_cls(EventFlush)
     def _on_flush(self, ev):
+        if self.window.on_expiry(len(self.waiting)):
+            self._start_window()
         self._flush_waiting()
 
     def _flush_waiting(self):
