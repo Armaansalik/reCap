@@ -115,6 +115,21 @@ The controller shared one CPU core with two busy workers.
 - At 500 ms, P1 outage was about 660 ms in both cases, so waiting longer did not help.
 - No window was best in both cases.
 
+### Adaptive grouping (grouping + priority, 600 flow groups, 5 runs each)
+
+The first failure is recovered at once, and later ones are grouped in 50 ms windows.
+
+| Scenario | Fixed P1 (ms) | Adaptive P1 (ms) | Fixed P3 (ms) | Adaptive P3 (ms) |
+|---|---|---|---|---|
+| 1 failure | 197 | 149 | not affected | not affected |
+| 5 together | 180 | 400 | 390 | 536 |
+| 5, 100 ms apart | 540 | 576 | 538 | 526 |
+
+- With one failure, adaptive mode lowered mean P1 outage by 24%. The P1 ranges did not overlap.
+- With five failures together, its mean P1 outage was 2.2 times that of the fixed window. A likely reason is that flows are reprogrammed more than once, but this was not checked.
+- With failures 100 ms apart, it showed no improvement.
+- The fixed 50 ms window stays the selected method. Adaptive mode is off by default.
+
 ## 6. Repair and failback
 A repaired link must stay up for 2 seconds before traffic returns to the cheaper path.
 
