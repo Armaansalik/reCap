@@ -10,3 +10,5 @@ results/workload.*
 logs/
 results/metrics.db
 results/metrics.db*
+.terraform/
+*.tfstate*

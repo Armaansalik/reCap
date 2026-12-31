@@ -53,6 +53,8 @@ def main():
     p.add_argument("--count", type=int, default=800)
     p.add_argument("--settle", type=int, default=10)
     p.add_argument("--fail-after", type=float, default=2.0)
+    p.add_argument("--spacing-ms", type=float, default=0.0,
+                   help="pause between link failures")
     p.add_argument("--results", default=os.path.join(ROOT, "results"))
     args = p.parse_args()
     if os.geteuid() != 0:
@@ -108,6 +110,7 @@ def main():
         time.sleep(args.fail_after)
         for a, b in FAILURE_SETS[args.failures]:
             net.configLinkStatus(a, b, "down")
+            time.sleep(args.spacing_ms / 1000.0)
         info("*** failed %d link(s)\n" % args.failures)
         time.sleep(run_s - args.fail_after + 7)
         with open(out) as handle:

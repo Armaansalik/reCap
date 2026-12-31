@@ -49,6 +49,21 @@ def summary():
     return out
 
 
+def run_heal():
+    result = error = None
+    try:
+        done = subprocess.run(["scripts/run_selfheal.sh"], cwd=ROOT,
+                              capture_output=True, text=True, timeout=240)
+        found = [x for x in done.stdout.splitlines() if x.startswith("SELFHEAL")]
+        if found:
+            result = {"heal": found[-1]}
+        else:
+            error = (done.stdout + done.stderr)[-600:]
+    except Exception as exc:
+        error = str(exc)
+    live.update(running=False, result=result, error=error)
+
+
 def run_test(key):
     _, policy, coalesce, order = METHODS[key]
     env = dict(os.environ, RECAP_COALESCE_MS=coalesce, RECAP_ORDER=order)
@@ -81,7 +96,7 @@ header{grid-column:1/-1}h1{margin:0;font-size:30px;letter-spacing:-.02em}h2{marg
 p{margin:4px 0;color:var(--mute)}
 section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
 svg{width:100%;height:auto}.link{stroke:var(--line);stroke-width:3;transition:stroke .4s,opacity .4s}
-.link.down{stroke:var(--bad);stroke-dasharray:6 8;opacity:.6}
+.link.fixed{stroke:var(--ok)}.link.down{stroke:var(--bad);stroke-dasharray:6 8;opacity:.6}
 .node{fill:var(--card);stroke:var(--ink);stroke-width:2}.host{stroke:var(--mute)}
 text{fill:var(--ink);font-size:13px;text-anchor:middle}.sub{fill:var(--mute);font-size:11px}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
@@ -108,7 +123,7 @@ tr.sel{background:var(--bg);font-weight:700}
 <div class="meter"><b>P1</b><div class="track"><div class="fill" id="f1" style="background:var(--p1)"></div></div><span id="v1">-</span></div>
 <div class="meter"><b>P3</b><div class="track"><div class="fill" id="f3" style="background:var(--p3)"></div></div><span id="v3">-</span></div></section>
 <section><h2>Saved results, mean outage</h2><table><thead><tr><th>Method</th><th>P1</th><th>P3</th><th>Runs</th></tr></thead><tbody id="rows"></tbody></table></section>
-<section><h2>Live failure test</h2><div class="tabs" id="live"></div><p id="status" aria-live="polite">One real run takes about a minute.</p><pre id="log" style="white-space:pre-wrap"></pre></section>
+<section><h2>Live failure test</h2><div class="tabs" id="live"><button id="heal">Run self-healing test</button></div><p id="status" aria-live="polite">One real run takes about a minute.</p><pre id="log" style="white-space:pre-wrap"></pre></section>
 </div></main>
 <script>
 const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
@@ -129,20 +144,23 @@ function point(path,t){const n=path.length-1,s=Math.min(n-1,Math.floor(t*n)),f=t
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function frame(now){
  const since=failedAt===null?null:now-failedAt;
+ const healed=since!==null&&since>=Math.max(restore.p1,restore.p3)+2500;
+ if(healed)DOWN.forEach(l=>{lines[l].classList.remove('down');lines[l].classList.add('fixed')});
  for(const d of dots){
   const back=since!==null&&since>=restore[d.c],lost=since!==null&&!back;
-  const[x,y]=point(PATHS[d.c][back?1:0],((still?0:now/2600)+d.i/3)%1);
+  const[x,y]=point(PATHS[d.c][back&&!healed?1:0],((still?0:now/2600)+d.i/3)%1);
   d.e.setAttribute('cx',x);d.e.setAttribute('cy',y+(d.c=='p1'?-4:4));d.e.style.opacity=lost?0:1}
  if(since!==null){
   for(const c of ['p1','p3']){const n=c[1],t=Math.min(since,restore[c]);$('f'+n).style.width=t/peak()*100+'%';$('v'+n).textContent=Math.round(t/10)+' ms'}
   const a=since>=restore.p1,b=since>=restore.p3;
   $('caption').textContent=a&&b?'Recovered through the backup hub. The five links stay broken.':a?'P1 is back. P3 is still waiting.':b?'P3 is back. P1 is still waiting.':'Five links down. Traffic is interrupted.'}
+ if(healed)$('caption').textContent='Links repaired. Traffic has moved back to the primary hub.';
  requestAnimationFrame(frame)}
 const peak=()=>10*Math.max(1,...data.flatMap(m=>[m.p1,m.p3]).filter(Boolean).map(s=>s.mean));
 function replay(values){
  const m=data.find(m=>m.key==sel),v=values||(m&&m.p1&&m.p3&&{p1:m.p1.mean,p3:m.p3.mean});
  if(!v){$('caption').textContent='No saved data for this method.';return}
- restore={p1:v.p1*10,p3:v.p3*10};DOWN.forEach(l=>lines[l].classList.add('down'));failedAt=performance.now()}
+ restore={p1:v.p1*10,p3:v.p3*10};DOWN.forEach(l=>{lines[l].classList.remove('fixed');lines[l].classList.add('down')});failedAt=performance.now()}
 function choose(key){sel=key;document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==key));
  [...$('rows').children].forEach(r=>r.className=r.dataset.k==key?'sel':'');replay()}
 function button(label,parent,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;parent.appendChild(b);return b}
@@ -153,7 +171,9 @@ async function load(){
   button('Run '+m.label,$('live'),()=>start(m.key));
   const r=$('rows').insertRow();r.dataset.k=m.key;
   for(const t of[m.label,m.p1?m.p1.mean.toFixed(0)+' ms':'-',m.p3?m.p3.mean.toFixed(0)+' ms':'-',m.p1?m.p1.runs:0])r.insertCell().textContent=t}
- $('play').onclick=()=>replay();requestAnimationFrame(frame);choose(sel);poll()}
+ $('play').onclick=()=>replay();$('heal').onclick=async()=>{lock(true);
+  const r=await fetch('/api/run/heal',{method:'POST',headers:{'X-ReCap':'1'}});
+  if(!r.ok){$('status').textContent=(await r.json()).error;lock(false);return}poll()};requestAnimationFrame(frame);choose(sel);poll()}
 const lock=on=>document.querySelectorAll('#live button').forEach(b=>b.disabled=on);
 async function start(key){
  lock(true);
@@ -164,6 +184,7 @@ async function start(key){
 async function poll(){
  const s=await(await fetch('/api/status')).json();lock(s.running);$('log').textContent=s.error||'';
  if(s.running){$('status').textContent='Running '+s.method+' in Mininet...';setTimeout(poll,2000)}
+ else if(s.result&&s.result.heal){$('status').textContent=s.result.heal;choose('prio')}
  else if(s.result){$('status').textContent=`Live ${s.method}: P1 ${s.result.p1.toFixed(0)} ms, P3 ${s.result.p3.toFixed(0)} ms (single run)`;
   if(liveValues){replay(s.result);liveValues=null}}
  else if(s.error)$('status').textContent='Live run failed. Saved results are still valid.'}
@@ -199,16 +220,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local() or self.headers.get("X-ReCap") != "1":
             return self.reply(403, {"error": "not allowed"})
         key = self.path.rsplit("/", 1)[-1]
-        if key not in METHODS:
+        if key not in METHODS and key != "heal":
             return self.reply(404, {"error": "unknown method"})
         if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode:
             return self.reply(409, {"error": "sudo expired: restart the dashboard"})
         with lock:
             if live["running"]:
                 return self.reply(409, {"error": "a test is already running"})
-            live.update(running=True, method=METHODS[key][0], result=None,
+            live.update(running=True, result=None,
+                        method=METHODS[key][0] if key in METHODS else "self-healing",
                         error=None)
-        threading.Thread(target=run_test, args=(key,), daemon=True).start()
+        threading.Thread(target=run_heal if key == "heal" else run_test,
+                         args=() if key == "heal" else (key,),
+                         daemon=True).start()
         self.reply(202, {"ok": True})
 
     def log_message(self, *args):

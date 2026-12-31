@@ -1,26 +1,25 @@
 #!/usr/bin/env bash
-# Runs the full policy comparison. The defaults take about 1.5 hours.
-#   RUNS=10 FAILS="1 2 5" GROUP_SIZES="50 200 500" SPACINGS="0 100" \
-#       scripts/run_matrix.sh
-set -u
+# 3 scenarios x 5 methods x RUNS (default 5) = 75 runs.
+set -eu
 cd "$(dirname "$0")/.."
-RUNS=${RUNS:-5}
-FAILS=${FAILS:-"1 5"}
-GROUP_SIZES=${GROUP_SIZES:-"200"}
-SPACINGS=${SPACINGS:-"0 100"}
-BATCH=${BATCH:-40}
-for S in $SPACINGS; do
-  for F in $FAILS; do
-    for G in $GROUP_SIZES; do
-      export SPACING_MS=$S
-      echo "== failures=$F groups=$G spacing=${S}ms =="
-      RECAP_COALESCE_MS=0  RECAP_ORDER=fifo     RECAP_BATCH_FLOWS=0        scripts/run_t3.sh "$F" "$G" "$RUNS"   # Baseline A
-      RECAP_COALESCE_MS=50 RECAP_ORDER=fifo     RECAP_BATCH_FLOWS=0        scripts/run_t3.sh "$F" "$G" "$RUNS"   # grouping
-      RECAP_COALESCE_MS=50 RECAP_ORDER=priority RECAP_BATCH_FLOWS=0        scripts/run_t3.sh "$F" "$G" "$RUNS"   # Baseline C
-      RECAP_COALESCE_MS=50 RECAP_ORDER=fifo     RECAP_BATCH_FLOWS=$BATCH   scripts/run_t3.sh "$F" "$G" "$RUNS"   # Baseline B
-      RECAP_COALESCE_MS=50 RECAP_ORDER=priority RECAP_BATCH_FLOWS=$BATCH   scripts/run_t3.sh "$F" "$G" "$RUNS"   # priority + batches
-      RECAP_COALESCE_MS=50 RECAP_ORDER=rbps     RECAP_BATCH_FLOWS=$BATCH   scripts/run_t3.sh "$F" "$G" "$RUNS"   # ReCap RBPS
-    done
+[ ! -f results/matrix.csv ] && [ ! -f results/t3_burst.keep ] || { echo "check results/matrix.csv and t3_burst.keep"; exit 1; }
+[ ! -f results/t3_burst.csv ] || mv results/t3_burst.csv results/t3_burst.keep
+restore() {
+  [ ! -f results/t3_burst.csv ] || mv results/t3_burst.csv results/matrix.csv
+  [ ! -f results/t3_burst.keep ] || mv results/t3_burst.keep results/t3_burst.csv
+}
+trap restore EXIT
+trap 'exit 130' INT TERM
+for round in $(seq 1 "${RUNS:-5}"); do
+  for scenario in "1 0" "5 0" "5 100"; do
+    read -r f gap <<< "$scenario"
+    export SPACING_MS=$gap
+    echo "=== round $round: $f failure(s), ${gap} ms apart ==="
+    RECAP_COALESCE_MS=0  scripts/run_t3.sh "$f" 200 1
+    RECAP_COALESCE_MS=50 scripts/run_t3.sh "$f" 200 1
+    RECAP_COALESCE_MS=50 RECAP_ORDER=priority scripts/run_t3.sh "$f" 200 1
+    RECAP_COALESCE_MS=50 RECAP_SCHED=fifo scripts/run_t3.sh "$f" 200 1
+    RECAP_COALESCE_MS=50 RECAP_SCHED=rbps scripts/run_t3.sh "$f" 200 1
   done
 done
 python3 scripts/summarize.py results/t3_burst.csv
