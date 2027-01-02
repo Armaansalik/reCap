@@ -22,5 +22,6 @@ for r in 1 2 3 4 5; do
     done
   done
 done
+trap - EXIT
 restore
 python3 scripts/summarize.py "$OUT"
