@@ -138,12 +138,12 @@ Backup routes are installed in advance with OpenFlow fast-failover groups, so a 
 
 | Failed links | P1 off (ms) | P1 on (ms) | P3 off (ms) | P3 on (ms) |
 |---|---|---|---|---|
-| 1 | 185 | 22 | not affected | not affected |
-| 2 | 219 | 27 | not affected | not affected |
-| 5 | 196 | 246 | 386 | 491 |
+| 1 | 187 | 17 | not affected | not affected |
+| 2 | 232 | 29 | not affected | not affected |
+| 5 | 202 | 256 | 426 | 544 |
 
-- With 1 or 2 failures, mean P1 outage was 88% lower. The ranges did not overlap.
-- With 5 failures, mean P1 outage was 26% higher and P3 27% higher. The ranges overlapped, so this cost needs more runs.
+- With 1 or 2 failures, mean P1 outage was 88% to 91% lower. The ranges did not overlap.
+- With 5 failures, mean P1 outage was 27% higher and P3 28% higher. The P1 ranges overlapped slightly and the P3 ranges did not. A repeat of the test showed the same direction.
 - A likely reason for the 5-failure result is that backup routes also use failed links, and the extra rules add controller work. This was not checked.
 - Failover is an optional mode and is off by default. The other results in this report were measured without it.
 

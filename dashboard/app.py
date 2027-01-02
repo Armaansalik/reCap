@@ -130,7 +130,7 @@ tr.sel{background:var(--bg);font-weight:700}.side{display:grid;gap:24px}
 <section><h2>Network topology</h2>
 <svg id="net" viewBox="0 0 640 400" role="img" aria-label="Six switches and six hosts with primary and backup hubs"></svg>
 <p id="caption" aria-live="polite">All links up. Orange dots are P1, blue-grey dots are P3.</p>
-<button class="primary" id="play">Replay failure</button>
+<button class="primary" id="play">Show a failure</button>
 <p>Replay is an illustration, slowed 10 times, timed from the saved averages.</p></section>
 <div class="side">
 <section><h2>Recovery method</h2><div class="tabs" id="tabs"></div>
@@ -178,8 +178,10 @@ function replay(values){
  const m=data.find(m=>m.key==sel),v=values||(m&&m.p1&&m.p3&&{p1:m.p1.mean,p3:m.p3.mean});
  if(!v){$('caption').textContent='No saved data for this method.';return}
  restore={p1:v.p1*10,p3:v.p3*10};DOWN.forEach(l=>{lines[l].classList.remove('fixed');lines[l].classList.add('down')});failedAt=performance.now()}
-function choose(key){sel=key;document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==key));
- [...$('rows').children].forEach(r=>r.className=r.dataset.k==key?'sel':'');replay()}
+function choose(key,idle){sel=key;document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==key));
+ [...$('rows').children].forEach(r=>r.className=r.dataset.k==key?'sel':'');idle?show():replay()}
+function show(){const m=data.find(m=>m.key==sel);for(const c of ['p1','p3']){const n=c[1],v=m&&m[c];
+ $('f'+n).style.width=v?v.mean*10/peak()*100+'%':0;$('v'+n).textContent=v?Math.round(v.mean)+' ms':'-'}}
 function button(label,parent,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;parent.appendChild(b);return b}
 async function load(){
  for(const x of await(await fetch('/api/failover')).json()){const r=$('ff').insertRow();
@@ -192,7 +194,7 @@ async function load(){
   for(const t of[m.label,m.p1?m.p1.mean.toFixed(0)+' ms':'-',m.p3?m.p3.mean.toFixed(0)+' ms':'-',m.p1?m.p1.runs:0])r.insertCell().textContent=t}
  $('play').onclick=()=>replay();$('heal').onclick=async()=>{lock(true);
   const r=await fetch('/api/run/heal',{method:'POST',headers:{'X-ReCap':'1'}});
-  if(!r.ok){$('status').textContent=(await r.json()).error;lock(false);return}poll()};requestAnimationFrame(frame);choose(sel);poll()}
+  if(!r.ok){$('status').textContent=(await r.json()).error;lock(false);return}poll()};requestAnimationFrame(frame);choose(sel,true);poll()}
 const lock=on=>document.querySelectorAll('#live button').forEach(b=>b.disabled=on);
 async function start(key){
  lock(true);
