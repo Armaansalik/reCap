@@ -124,14 +124,21 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,t
 tr.sel{background:var(--bg);font-weight:700}.side{display:grid;gap:24px}
 @media(max-width:860px){main{grid-template-columns:minmax(0,1fr);padding:16px}}
 @media(prefers-reduced-motion:reduce){.link{transition:none}}
+.stage{background:radial-gradient(circle at 50% 45%,#123a4a,#061017 70%);color:#e4eff2;--panel:#0d2430;--ink:#e4eff2;--mute:#8fb3c0;--line:#2d6474;--ok:#3ee6c9;--bad:#ff6b6b;--p1:#ff9a4d;--p3:#a9b8ff}
+.stage p,.stage #caption{color:var(--ink)}.stage .link{filter:drop-shadow(0 0 3px #2d6474)}.stage .link.down{filter:none}
+.stage circle[r="6"]{filter:drop-shadow(0 0 6px currentColor)}.hit{stroke:transparent;stroke-width:18;cursor:pointer}
+.hit:hover+.glow{opacity:1}.glow{stroke:#3ee6c9;stroke-width:7;opacity:0;pointer-events:none}
+.steps{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin:0;padding:0;list-style-position:inside}
+.steps li{border-top:3px solid var(--ok);padding-top:8px}
 </style>
 <main>
 <header><h1>When links break, restore critical traffic first</h1><p>ReCap in a Mininet network: 600 flow groups, up to five failed links. Outage is how long packets stop arriving, so lower is better.</p></header>
-<section><h2>Network topology</h2>
+<ol class="steps"><li>Links break.</li><li>The controller waits 50 ms to collect the failures.</li><li>It restores critical traffic (P1) first.</li><li>Then P2 and P3 follow.</li></ol>
+<section class="stage"><h2>Live network: click any link to break it</h2>
 <svg id="net" viewBox="0 0 640 400" role="img" aria-label="Six switches and six hosts with primary and backup hubs"></svg>
 <p id="caption" aria-live="polite">All links up. Orange dots are P1, blue-grey dots are P3.</p>
 <button class="primary" id="play">Show a failure</button>
-<p>Replay is an illustration, slowed 10 times, timed from the saved averages.</p></section>
+<p>Clicking shows the route on the diagram only. It does not run Mininet. The failure replay is slowed 10 times.</p></section>
 <div class="side">
 <section><h2>Recovery method</h2><div class="tabs" id="tabs"></div>
 <div class="meter"><b>P1</b><div class="track"><div class="fill" id="f1" style="background:var(--p1)"></div></div><span id="v1">-</span></div>
@@ -151,11 +158,28 @@ const PATHS={p1:[['h1','s1','s5','s3','h4'],['h1','s1','s6','s3','h4']],p3:[['h3
 function svg(tag,a,parent){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);parent.appendChild(e);return e}
 const net=$('net'),lines={};
 for(const l of L){const[a,b]=l.split('-');lines[l]=svg('line',{x1:N[a][0],y1:N[a][1],x2:N[b][0],y2:N[b][1],class:'link'},net)}
+let manual=null;
+const cost=(a,b)=>a=='s6'||b=='s6'?3:1;
+function route(a,b){const d={[a]:0},prev={},todo=new Set(Object.keys(N));
+ while(todo.size){let u=null;for(const k of todo)if(k in d&&(u===null||d[k]<d[u]))u=k;
+  if(u===null)break;todo.delete(u);if(u==b)break;
+  for(const l of L){if(manual.has(l))continue;const e=l.split('-');if(!e.includes(u))continue;
+   const v=e[0]==u?e[1]:e[0];if(v[0]=='h'&&v!=b)continue;
+   const c=d[u]+cost(u,v);if(!(v in d)||c<d[v]){d[v]=c;prev[v]=u}}}
+ if(!(b in d))return null;const p=[b];while(p[0]!=a)p.unshift(prev[p[0]]);return p}
+let paths={};
+function toggle(l){if(!manual){manual=new Set();failedAt=null;for(const k in lines)lines[k].classList.remove('down','fixed')}
+ manual.has(l)?manual.delete(l):manual.add(l);lines[l].classList.toggle('down',manual.has(l));
+ paths={p1:route('h1','h4'),p3:route('h3','h6')};
+ $('caption').textContent=['p1','p3'].map(c=>c.toUpperCase()+': '+(paths[c]?paths[c].join(' \u2192 '):'no route left')).join('. ')}
+for(const l of L){const[a,b]=l.split('-'),at={x1:N[a][0],y1:N[a][1],x2:N[b][0],y2:N[b][1]};
+ const h=svg('line',{...at,class:'hit'},net);h.onclick=()=>toggle(l);svg('title',{},h).textContent='Break or repair '+l;
+ svg('line',{...at,class:'glow'},net)}
 for(const k in N){const[x,y]=N[k],host=k[0]=='h';
  svg(host?'circle':'rect',host?{cx:x,cy:y,r:18,class:'node host'}:{x:x-24,y:y-18,width:48,height:36,rx:8,class:'node'},net);
  svg('text',{x,y:y+5},net).textContent=k}
 for(const[x,y,t]of[[320,122,'primary hub'],[320,340,'backup hub'],[80,28,'Private cloud'],[560,28,'Public cloud']])svg('text',{x,y,class:'sub'},net).textContent=t;
-const dots=['p1','p3'].flatMap(c=>[0,1,2].map(i=>({c,i,e:svg('circle',{r:6,fill:'var(--'+c+')'},net)})));
+const dots=['p1','p3'].flatMap(c=>[0,1,2].map(i=>({c,i,e:svg('circle',{r:6,fill:'var(--'+c+')',color:'var(--'+c+')'},net)})));
 let data=[],sel='prio',failedAt=null,restore={p1:0,p3:0},liveValues=null;
 function point(path,t){const n=path.length-1,s=Math.min(n-1,Math.floor(t*n)),f=t*n-s,a=N[path[s]],b=N[path[s+1]];return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]}
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -165,7 +189,8 @@ function frame(now){
  if(healed)DOWN.forEach(l=>{lines[l].classList.remove('down');lines[l].classList.add('fixed')});
  for(const d of dots){
   const back=since!==null&&since>=restore[d.c],lost=since!==null&&!back;
-  const[x,y]=point(PATHS[d.c][back&&!healed?1:0],((still?0:now/2600)+d.i/3)%1);
+  if(manual&&!paths[d.c]){d.e.style.opacity=0;continue}
+  const[x,y]=point(manual?paths[d.c]:PATHS[d.c][back&&!healed?1:0],((still?0:now/2600)+d.i/3)%1);
   d.e.setAttribute('cx',x);d.e.setAttribute('cy',y+(d.c=='p1'?-4:4));d.e.style.opacity=lost?0:1}
  if(since!==null){
   for(const c of ['p1','p3']){const n=c[1],t=Math.min(since,restore[c]);$('f'+n).style.width=t/peak()*100+'%';$('v'+n).textContent=Math.round(t/10)+' ms'}
@@ -175,6 +200,7 @@ function frame(now){
  requestAnimationFrame(frame)}
 const peak=()=>10*Math.max(1,...data.flatMap(m=>[m.p1,m.p3]).filter(Boolean).map(s=>s.mean));
 function replay(values){
+ manual=null;for(const k in lines)lines[k].classList.remove('down','fixed');
  const m=data.find(m=>m.key==sel),v=values||(m&&m.p1&&m.p3&&{p1:m.p1.mean,p3:m.p3.mean});
  if(!v){$('caption').textContent='No saved data for this method.';return}
  restore={p1:v.p1*10,p3:v.p3*10};DOWN.forEach(l=>{lines[l].classList.remove('fixed');lines[l].classList.add('down')});failedAt=performance.now()}
