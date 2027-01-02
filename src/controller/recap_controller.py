@@ -26,7 +26,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "scheduler"))
 from rbps import next_batch  # noqa: E402
 from grouping import GroupingWindow  # noqa: E402
+from protect import Planner, backup_links  # noqa: E402
 from config import (ADAPTIVE, BATCH, COALESCE_MS, EXPERIMENT, FAILBACK_MS, ORDER,  # noqa: E402
+                    PROTECT,
                     RESULTS_DIR, RUN_ID, SCHED, flow_class,
                     link_cost)
 from experiment import WorkloadMixin  # noqa: E402
@@ -54,6 +56,7 @@ class FlowRecord(object):
         self.key = (src, dst, port)
         self.of_priority = FLOW_PRIORITY if port is None else GROUP_PRIORITY
         self.link_keys = link_keys(hops)
+        self.extra = set()                # switches holding backup-only rules
 
 
 class EventFlush(event.EventBase):
@@ -82,6 +85,8 @@ class ReCapController(WorkloadMixin, MonitorMixin, app_manager.RyuApp):
         self.down_links = set()
         self.failback_gen = 0
         self.waiting = []         # (link key, label, detected)
+        self.groups = {}          # (dpid, main port, backup port) -> group id
+        self.planner = Planner()
         self.window = GroupingWindow(COALESCE_MS, ADAPTIVE)
         self.barriers = {}        # (dpid, xid) -> event id
         self.recoveries = {}
@@ -316,26 +321,64 @@ class ReCapController(WorkloadMixin, MonitorMixin, app_manager.RyuApp):
         key = (src, dst, port)
         old = self.flows.get(key)
         priority = FLOW_PRIORITY if port is None else GROUP_PRIORITY
+        backups, detour = {}, {}
+        if PROTECT:
+            backups, detour = self.planner(self.fabric.graph, [h.dpid for h in hops])
+            # backup rules go in first, and the ingress switch changes last,
+            # so traffic already on a backup route is not cut off
+            reverse = True
+            for dpid, nxt in detour.items():
+                dp = self.datapaths[dpid]
+                parser = dp.ofproto_parser
+                out = self.fabric.port(dpid, nxt)
+                self._flow_mod(dp, dp.ofproto.OFPFC_ADD, priority,
+                               self._match(parser, src, dst, port),
+                               [parser.OFPActionOutput(out)])
+                touched.add(dpid)
         for hop in (hops[::-1] if reverse else hops):
             dp = self.datapaths[hop.dpid]
             parser = dp.ofproto_parser
             actions = [parser.OFPActionOutput(hop.out_port)]
+            if hop.dpid in backups:
+                group = self._failover_group(
+                    dp, hop.out_port,
+                    self.fabric.port(hop.dpid, backups[hop.dpid]))
+                actions = [parser.OFPActionGroup(group)]
             self._flow_mod(dp, dp.ofproto.OFPFC_ADD, priority,
                            self._match(parser, src, dst, port), actions)
             touched.add(hop.dpid)
         if old:
-            keep = {h.dpid for h in hops}
-            for hop in old.hops:
-                if hop.dpid not in keep:
-                    self._delete(old, hop.dpid)
-                    touched.add(hop.dpid)
-        self.flows[key] = FlowRecord(src, dst, hops, port,
-                                     prio_class or flow_class(src, dst))
+            keep = {h.dpid for h in hops} | set(detour)
+            for dpid in {h.dpid for h in old.hops} | old.extra:
+                if dpid not in keep:
+                    self._delete(old, dpid)
+                    touched.add(dpid)
+        rec = FlowRecord(src, dst, hops, port,
+                         prio_class or flow_class(src, dst))
+        rec.extra = set(detour)
+        # a failed backup link also needs this flow to be planned again
+        rec.link_keys |= backup_links(backups, detour)
+        self.flows[key] = rec
+
+    def _failover_group(self, dp, main_port, backup_port):
+        """Group that uses main_port while it is up, else backup_port."""
+        key = (dp.id, main_port, backup_port)
+        if key not in self.groups:
+            parser, ofp = dp.ofproto_parser, dp.ofproto
+            group_id = len(self.groups) + 1
+            buckets = [parser.OFPBucket(
+                watch_port=p, watch_group=ofp.OFPG_ANY,
+                actions=[parser.OFPActionOutput(p)])
+                for p in (main_port, backup_port)]
+            dp.send_msg(parser.OFPGroupMod(
+                dp, ofp.OFPGC_ADD, ofp.OFPGT_FF, group_id, buckets))
+            self.groups[key] = group_id
+        return self.groups[key]
 
     def _withdraw(self, rec, touched):
-        for hop in rec.hops:
-            self._delete(rec, hop.dpid)
-            touched.add(hop.dpid)
+        for dpid in {h.dpid for h in rec.hops} | rec.extra:
+            self._delete(rec, dpid)
+            touched.add(dpid)
         self.flows.pop(rec.key, None)
 
     def _delete(self, rec, dpid):

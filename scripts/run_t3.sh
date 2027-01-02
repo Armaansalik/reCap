@@ -16,10 +16,12 @@ A=${RECAP_ADAPTIVE:-0}
 [ "$A" = 1 ] && POLICY="adaptive_${C}ms"
 S=${RECAP_SCHED:-off}
 [ "$S" = off ] || POLICY="sched_${S}"
+PR=${RECAP_PROTECT:-0}
+[ "$PR" = 1 ] && POLICY="${POLICY}_ff"
 SP=${SPACING_MS:-0}
 [ "$SP" -gt 0 ] && POLICY="${POLICY}_s${SP}"
 for i in $(seq 1 "$RUNS"); do
-  id="t3-f${F}-g${G}-c${C}-${O}-${S}-${SP}-a${A}-${i}"
+  id="t3-f${F}-g${G}-c${C}-${O}-${S}-${SP}-a${A}-p${PR}-${i}"
   sudo mn -c >/dev/null 2>&1
   RECAP_SCHED=$S RECAP_ORDER=$O RECAP_COALESCE_MS=$C RECAP_RUN=$id ${RECAP_PIN:-} "$HOME/recap-env/bin/ryu-manager" --observe-links \
     --ofp-listen-host 127.0.0.1 src/controller/recap_controller.py \

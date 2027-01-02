@@ -30,6 +30,10 @@ class Fabric(object):
         self._ports.pop((dpid_a, dpid_b), None)
         self._ports.pop((dpid_b, dpid_a), None)
 
+    def port(self, dpid, neighbor):
+        """Port on switch `dpid` that leads to `neighbor`."""
+        return self._ports[(dpid, neighbor)]
+
     def cost(self, hops):
         """Total link cost of a hop list, or None if a link is missing."""
         total = 0

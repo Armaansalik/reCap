@@ -13,6 +13,7 @@
 | `cpu_repeat.csv` | CPU-limited controller (report section 5) |
 | `sizes_repeat.csv` | Workload sizes (report section 5) |
 | `staggered_check.csv` | Test of the staggered-failure explanation (report section 7) |
+| `failover.csv` | Fast failover off and on |
 | `archive/` | Earlier runs, not used for the figures above |
 
 The other files are logs and outputs written by the controller, scripts and dashboard.

@@ -76,6 +76,7 @@ python3 dashboard/app.py
 | `RECAP_COALESCE_MS=0` | Baseline |
 | `RECAP_COALESCE_MS=50` | Group failures for 50 ms |
 | `RECAP_ADAPTIVE=1` | Recover the first failure at once, then group (experimental) |
+| `RECAP_PROTECT=1` | Pre-install backup routes with fast-failover groups (experimental) |
 | `RECAP_ORDER=priority` | Reprogram P1 first (selected method) |
 | `RECAP_SCHED=fifo`, `fixed` or `rbps` | Batched schedulers, for comparison |
 
