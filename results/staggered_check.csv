@@ -1,0 +1,16 @@
+run_id,policy,failures,groups_per_service,flow_groups,sent,received,lost,p1_outage_ms,p3_outage_ms,p2_outage_ms
+t3-f5-g200-c50-priority-off-100-a0-1,priority_50ms_s100,5,200,600,800,764,36,366.3,336.4,466.3
+t3-f5-g200-c50-fifo-fifo-100-a0-1,sched_fifo_s100,5,200,600,800,770,30,306.0,456.4,296.7
+t3-f5-g200-c50-fifo-fixed-100-a0-1,sched_fixed_s100,5,200,600,800,770,30,306.1,356.6,264.5
+t3-f5-g200-c50-priority-off-100-a0-1,priority_50ms_s100,5,200,600,800,769,31,316.3,266.7,396.8
+t3-f5-g200-c50-fifo-fifo-100-a0-1,sched_fifo_s100,5,200,600,800,750,50,314.4,325.7,323.4
+t3-f5-g200-c50-fifo-fixed-100-a0-1,sched_fixed_s100,5,200,600,800,770,30,307.4,355.5,475.9
+t3-f5-g200-c50-priority-off-100-a0-1,priority_50ms_s100,5,200,600,800,769,31,316.7,277.0,396.9
+t3-f5-g200-c50-fifo-fifo-100-a0-1,sched_fifo_s100,5,200,600,800,760,40,243.9,246.2,244.0
+t3-f5-g200-c50-fifo-fixed-100-a0-1,sched_fixed_s100,5,200,600,800,771,29,296.2,347.2,254.6
+t3-f5-g200-c50-priority-off-100-a0-1,priority_50ms_s100,5,200,600,800,766,34,346.8,306.1,426.7
+t3-f5-g200-c50-fifo-fifo-100-a0-1,sched_fifo_s100,5,200,600,800,764,36,213.8,215.8,214.5
+t3-f5-g200-c50-fifo-fixed-100-a0-1,sched_fixed_s100,5,200,600,800,771,29,296.6,396.1,244.3
+t3-f5-g200-c50-priority-off-100-a0-1,priority_50ms_s100,5,200,600,800,765,35,356.4,326.8,456.2
+t3-f5-g200-c50-fifo-fifo-100-a0-1,sched_fifo_s100,5,200,600,800,772,28,285.9,386.4,286.3
+t3-f5-g200-c50-fifo-fixed-100-a0-1,sched_fixed_s100,5,200,600,800,769,31,316.3,376.3,486.3

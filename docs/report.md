@@ -71,36 +71,37 @@ Batched methods send 100 flows, then wait for the switches to confirm. RBPS also
 - RBPS was slower than unbatched priority for all three classes, and its reserved shares did not help P3.
 - The selected method is grouping + priority without batching.
 
-### CPU-limited controller (5 failures, 5 runs each)
+### CPU-limited controller (5 failures, 7 or 8 runs each)
 
-The controller shared one CPU core with two busy workers.
+The controller shared one CPU core with two busy workers, and the CPU governor was set to `performance`.
 
-| Method | P1 (ms) | P2 (ms) | P3 (ms) |
+| Method | P1 (ms) | P3 (ms) | Runs |
 |---|---|---|---|
-| Baseline | 2098 | 2100 | 2078 |
-| Grouping | 634 | 634 | 622 |
-| Grouping + priority | 254 | 600 | 902 |
-| Batched FIFO | 632 | 634 | 620 |
-| Batched fixed priority | 242 | 554 | 844 |
-| Batched RBPS | 234 | 496 | 720 |
+| Baseline | 1185 | 1175 | 8 |
+| Grouping | 401 | 391 | 8 |
+| Grouping + priority | 175 | 560 | 8 |
+| Batched FIFO | 401 | 388 | 8 |
+| Batched fixed priority | 186 | 598 | 7 |
+| Batched RBPS | 202 | 595 | 7 |
 
-- Priority kept P1 outage 60% below grouping. Every priority run was below every grouping run for P1. P3 was 45% higher.
-- RBPS had the lowest means, but the evidence does not show it is better than priority. Runs fell into a slow group and a fast group, RBPS happened to have fewer slow runs, and within each group it was no faster. A permutation test gave p of about 0.26.
-- The cause of the slow and fast groups is not known.
+- Priority kept mean P1 outage 56% below grouping. The P1 ranges did not overlap. P3 was 43% higher.
+- Unbatched priority had the lowest mean P1. An earlier 5-run test without a fixed CPU speed ranked RBPS lowest, and this did not repeat.
+- Baseline runs still ranged widely (806 to 1456 ms), and the cause is not known.
+- The run stopped during round 8 on a Mininet ping error, so two methods have 7 runs.
 
-### Workload size (5 failures, 3 runs each)
+### Workload size (5 failures, 10 runs each)
 
 | Flow groups | Method | P1 (ms) | P3 (ms) |
 |---|---|---|---|
-| 150 | Baseline | 289 | 273 |
-| 150 | Grouping | 193 | 183 |
-| 150 | Grouping + priority | 113 | 193 |
-| 1,200 | Baseline | 1246 | 1230 |
-| 1,200 | Grouping | 503 | 483 |
-| 1,200 | Grouping + priority | 253 | 550 |
+| 150 | Baseline | 152 | 148 |
+| 150 | Grouping | 123 | 114 |
+| 150 | Grouping + priority | 81 | 111 |
+| 1,200 | Baseline | 788 | 804 |
+| 1,200 | Grouping | 303 | 296 |
+| 1,200 | Grouping + priority | 153 | 429 |
 
-- Priority lowered mean P1 outage against grouping by 41% at 150 flow groups and 50% at 1,200. The P1 ranges did not overlap at either size.
-- Mean P3 outage was 5% higher at 150 groups and 14% higher at 1,200. The P3 ranges overlapped, so 3 runs do not settle this cost.
+- Priority lowered mean P1 outage against grouping by 34% at 150 flow groups and 50% at 1,200. The P1 ranges did not overlap at either size.
+- At 150 groups there was no clear P3 cost. At 1,200, P3 was 45% higher, with no overlap in ranges.
 
 ### Grouping window (grouping + priority, 5 failures, 600 flow groups, 3 runs each)
 
@@ -177,10 +178,20 @@ From the recovery event log of these runs (failures 100 ms apart):
 
 - The failures were further apart than the 50 ms window, yet the unbatched controller often handled the last four as one event. This suggests it was still busy with the first recovery and could not act on new failures.
 - Batched FIFO returns to the event loop after every 100 flows, so it can act on a new failure sooner, even though it sends more flow-mods.
-- This explanation fits the log but has not been tested directly. A test is to run batched fixed priority in the same scenario: if it is right, that method should also beat unbatched priority.
+- To test this, batched fixed priority was run in the same scenario. If the explanation is right, it should beat unbatched priority.
+
+| Method (5 runs, 100 ms apart) | P1 (ms) | P3 (ms) | P1 packets lost |
+|---|---|---|---|
+| Grouping + priority | 340 | 303 | 33 |
+| Batched FIFO | 273 | 326 | 37 |
+| Batched fixed priority | 305 | 366 | 30 |
+
+- Batched fixed priority did have a lower mean P1 outage than unbatched priority, as predicted, but by only 35 ms, and the ranges met at 316 ms. This is weak support.
+- Batched FIFO again had the lowest mean outage, but lost the most P1 packets, so it was not better on every measure.
+- The gaps were much smaller than in the earlier session (566 against 384 ms). The CPU speed was fixed this time, which may be why, but this was not isolated.
 
 ## 8. Limitations
-- One topology and one fixed link set per failure count. Most tests used 600 flow groups; other sizes had only 3 runs.
+- One topology and one fixed link set per failure count. Most tests used 600 flow groups; other sizes were tested only with 5 simultaneous failures.
 - Emulation on a single laptop, not physical switches.
 - The grouping window was tested at only four values, with 3 runs each.
 - Batches are limited by flow count; switch table and link capacity budgets are not implemented.
@@ -189,8 +200,7 @@ From the recovery event log of these runs (failures 100 ms apart):
 - Timing varied between test sessions, so methods should only be compared within one session.
 
 ## 9. Next work
-1. Repeat the workload-size test with more runs.
-2. React at once to a single failure and group only when more follow.
-3. Choose the grouping window from how failures arrive, instead of fixing it.
-4. Repeat the CPU-limited test with more runs and a fixed CPU speed.
-5. Test the explanation for why batched FIFO did better with staggered failures.
+1. Choose the grouping window from how failures arrive, instead of fixing it.
+2. Record when each link failed, to measure directly how long the controller takes to notice it.
+3. Repeat the staggered-failure comparison with more runs.
+4. Test on physical switches and other topologies.
