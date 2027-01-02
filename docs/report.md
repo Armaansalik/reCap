@@ -132,6 +132,21 @@ The first failure is recovered at once, and later ones are grouped in 50 ms wind
 - With failures 100 ms apart, it showed no improvement.
 - The fixed 50 ms window stays the selected method. Adaptive mode is off by default.
 
+### Fast failover (grouping + priority, 600 flow groups, 5 runs each)
+
+Backup routes are installed in advance with OpenFlow fast-failover groups, so a switch can move traffic when its own link drops.
+
+| Failed links | P1 off (ms) | P1 on (ms) | P3 off (ms) | P3 on (ms) |
+|---|---|---|---|---|
+| 1 | 185 | 22 | not affected | not affected |
+| 2 | 219 | 27 | not affected | not affected |
+| 5 | 196 | 246 | 386 | 491 |
+
+- With 1 or 2 failures, mean P1 outage was 88% lower. The ranges did not overlap.
+- With 5 failures, mean P1 outage was 26% higher and P3 27% higher. The ranges overlapped, so this cost needs more runs.
+- A likely reason for the 5-failure result is that backup routes also use failed links, and the extra rules add controller work. This was not checked.
+- Failover is an optional mode and is off by default. The other results in this report were measured without it.
+
 ## 6. Repair and failback
 A repaired link must stay up for 2 seconds before traffic returns to the cheaper path.
 
@@ -204,3 +219,4 @@ From the recovery event log of these runs (failures 100 ms apart):
 2. Record when each link failed, to measure directly how long the controller takes to notice it.
 3. Repeat the staggered-failure comparison with more runs.
 4. Test on physical switches and other topologies.
+5. Make fast failover help, or at least not slow recovery, when many links fail.
